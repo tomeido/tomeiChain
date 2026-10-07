@@ -626,11 +626,18 @@ impl Store {
 
     /// 커밋된 트랜잭션 ID → 포함된 블록 높이
     pub(crate) fn tx_height(&self, tx_id: &str) -> Result<Option<u64>> {
-        Ok(self.state.get(format!("tx:{tx_id}").as_bytes())?.map(|b| {
-            let mut be = [0u8; 8];
-            be.copy_from_slice(&b);
-            u64::from_be_bytes(be)
-        }))
+        self.state
+            .get(format!("tx:{tx_id}").as_bytes())?
+            .map(|b| {
+                let be = <[u8; 8]>::try_from(b.as_ref()).map_err(|_| {
+                    ChainError::Integrity(format!(
+                        "트랜잭션 인덱스 높이 길이 불일치: {}바이트 (기대값 8)",
+                        b.len()
+                    ))
+                })?;
+                Ok(u64::from_be_bytes(be))
+            })
+            .transpose()
     }
 
     pub(crate) fn namespace_info(&self, ns: &str) -> Result<Option<NamespaceInfo>> {
