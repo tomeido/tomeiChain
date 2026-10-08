@@ -180,6 +180,8 @@ HeartCritiqueEAS는 `UPLOADER_URL`을 authority 쓰기 주소로 설정합니다
 
 mantis 어댑터는 원본 JSON 바이트, sha256 해시, Ed25519 서명과 fast-forward 규칙을 검사합니다. 전체 CAD 그래프 재실행 검증은 하지 않습니다. **코어 네트워크가 복제하는 것은 mantis 앵커 트랜잭션이며 별도 `mantis_blocks` 데이터베이스는 복제하지 않습니다.** follower의 `/api/info`와 `/api/blocks`는 지원하지 않음을 알리는 `503`을 반환합니다. follower를 mantis 원본 체인의 완전한 복제본으로 사용하면 안 됩니다.
 
+`POST /api/blocks`의 `200 {"len":N,"appended":K}`는 mantis 원본 병합 성공을 뜻하며 코어 감사 앵커의 접수·확정을 보장하지 않습니다. 멤풀 포화(`PoolFull`) 등으로 앵커 제출이 실패하면 블록 index와 hash를 포함한 경고를 기록하고 원본 병합은 유지합니다. 현재 영속 outbox와 자동 재시도는 없으며, 같은 블록을 다시 POST해도 이미 저장된 블록은 건너뛰므로 누락 앵커가 복구되지 않습니다. 용량 회복·재시작 후 멱등 복구는 후속 개선 범위입니다.
+
 ## 검증과 현재 범위
 
 CI에서 포맷 검사, Rust 테스트, Clippy, 실제 프로세스 네트워크 테스트와 Docker 빌드를 실행합니다. [scripts/smoke-network.py](scripts/smoke-network.py)는 임시 디렉토리와 루프백 포트를 사용하여 운영 데이터에 접근하지 않습니다. authority → follower → follower 복제, 쓰기 인증·읽기 전용 정책, 재시작 후 복구, 변조 피어 거부, authority 정지 후 다른 follower를 통한 신규 복제를 검사합니다.

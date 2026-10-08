@@ -28,7 +28,7 @@
 //! 해시 재계산, ed25519 서명)까지만 수행한다. PoA 전제(신뢰된 소수의 제출자)
 //! 하에서 클라이언트가 이미 리플레이를 통과시킨 블록만 푸시하므로 충분하다.
 
-use crate::{json_body, Chain, ChainError, Result, Store};
+use crate::{json_body, Chain, ChainError, Result, Store, SubmitOutcome};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
@@ -394,6 +394,39 @@ async fn get_blocks_bounded(
     (200, output)
 }
 
+#[derive(Debug, thiserror::Error)]
+enum AnchorSubmitError {
+    #[error("멤풀 포화(PoolFull): 앵커가 접수되지 않았습니다")]
+    PoolFull,
+    #[error(transparent)]
+    Submit(#[from] ChainError),
+}
+
+/// 원본 병합과 별개인 감사 앵커 제출. 큐 포화도 미접수 오류로 구분한다.
+async fn submit_anchor(
+    chain: &Chain,
+    index: u64,
+    hash: &str,
+    author: &str,
+) -> std::result::Result<(), AnchorSubmitError> {
+    let anchor = serde_json::json!({
+        "type": "mantis_block_anchor",
+        "index": index,
+        "hash": hash,
+        "author": author,
+    })
+    .to_string();
+    let (_, outcome) = chain
+        .submit_tx("mantis-cad".to_string(), anchor, None, Vec::new())
+        .await?;
+    match outcome {
+        SubmitOutcome::Queued
+        | SubmitOutcome::AlreadyPending
+        | SubmitOutcome::AlreadyCommitted { .. } => Ok(()),
+        SubmitOutcome::PoolFull => Err(AnchorSubmitError::PoolFull),
+    }
+}
+
 /// POST /api/blocks → fast-forward 병합 (mantis-chain `try_extend` 의 의미론)
 ///
 /// - 이미 아는 (index, hash) 블록은 건너뜀 (재푸시 멱등)
@@ -508,18 +541,11 @@ pub(crate) async fn post_blocks(chain: &Chain, body: &[u8]) -> (u16, String) {
         }
         // tomei 코어 체인에 감사(audit) 앵커 기록 — 실패해도 병합은 유효
         for (index, hash, author, _) in &appended {
-            let anchor = serde_json::json!({
-                "type": "mantis_block_anchor",
-                "index": index,
-                "hash": hash,
-                "author": author,
-            })
-            .to_string();
-            if let Err(e) = chain
-                .submit_tx("mantis-cad".to_string(), anchor, None, Vec::new())
-                .await
-            {
-                crate::log_line(&format!("mantis 앵커 기록 실패(무시): {e}"));
+            if let Err(e) = submit_anchor(chain, *index, hash, author).await {
+                crate::log_line(&format!(
+                    "경고: mantis 앵커 제출 실패: index={index}, hash={hash}, 원인={e} \
+                     (원본 병합은 유효; 자동 재시도 없음)"
+                ));
             }
         }
         crate::log_line(&format!(
@@ -542,6 +568,9 @@ pub(crate) async fn post_blocks(chain: &Chain, body: &[u8]) -> (u16, String) {
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
+mod anchor_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
@@ -554,7 +583,12 @@ mod tests {
     }
 
     /// 테스트용 서명 블록 생성기 — mantis-chain 의 append 와 동일한 절차
-    fn signed_block(key: &SigningKey, index: u64, prev_hash: &str, ops_json: &[&str]) -> String {
+    pub(super) fn signed_block(
+        key: &SigningKey,
+        index: u64,
+        prev_hash: &str,
+        ops_json: &[&str],
+    ) -> String {
         let ops: Vec<Box<RawValue>> = ops_json
             .iter()
             .map(|s| RawValue::from_string(s.to_string()).unwrap())
@@ -576,7 +610,7 @@ mod tests {
         serde_json::to_string(&block).unwrap()
     }
 
-    const OP_ADD: &str = r#"{"op":"AddNode","id":"000102030405060708090a0b0c0d0e0f","type_name":"circle","pos":[120.0,80.0]}"#;
+    pub(super) const OP_ADD: &str = r#"{"op":"AddNode","id":"000102030405060708090a0b0c0d0e0f","type_name":"circle","pos":[120.0,80.0]}"#;
 
     #[tokio::test]
     async fn oversized_history_is_explicit_and_pagination_preserves_original_bytes() {
