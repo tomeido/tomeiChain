@@ -7,7 +7,8 @@ async fn anchor_submission_reports_pool_full_without_claiming_mempool_state() {
     let (chain, dir) = crate::tests::test_chain();
     chain.mempool.lock().await.bytes = crate::MAX_MEMPOOL_BYTES;
 
-    let result = submit_anchor(&chain, 1, GENESIS_HASH, "tester").await;
+    let anchor = anchor_transaction(1, GENESIS_HASH, "tester");
+    let result = submit_anchor(&chain, anchor.clone()).await;
     assert!(matches!(result, Err(AnchorSubmitError::PoolFull)));
     {
         let mut pool = chain.mempool.lock().await;
@@ -19,11 +20,8 @@ async fn anchor_submission_reports_pool_full_without_claiming_mempool_state() {
         pool.bytes = 0;
     }
 
-    // A caller can explicitly retry after capacity returns. Automatic recovery
-    // and durable retry state are separate work from reporting this failure.
-    assert!(submit_anchor(&chain, 1, GENESIS_HASH, "tester")
-        .await
-        .is_ok());
+    // A caller can retry the same transaction after capacity returns.
+    assert!(submit_anchor(&chain, anchor).await.is_ok());
     assert_eq!(chain.mempool.lock().await.queue.len(), 1);
 
     drop(chain);

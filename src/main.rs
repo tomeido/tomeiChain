@@ -196,6 +196,28 @@ impl Transaction {
         signature: Option<String>,
         tags: Vec<(String, String)>,
     ) -> Result<Self> {
+        let timestamp = now_millis();
+        let id = compute_tx_id(&namespace, &payload, timestamp, &tags);
+        let tx = Transaction {
+            id,
+            namespace,
+            payload,
+            timestamp,
+            tags,
+            signature,
+        };
+        tx.validate()?;
+        Ok(tx)
+    }
+
+    fn validate(&self) -> Result<()> {
+        let Self {
+            namespace,
+            payload,
+            signature,
+            tags,
+            ..
+        } = self;
         if namespace.is_empty() || namespace.len() > MAX_NAMESPACE_BYTES {
             return Err(ChainError::InvalidTx(format!(
                 "namespace 는 1~{MAX_NAMESPACE_BYTES} 바이트여야 합니다"
@@ -219,16 +241,7 @@ impl Transaction {
                 "invalid namespace/tags or metadata exceeds 16 KiB / 64 tags".into(),
             ));
         }
-        let timestamp = now_millis();
-        let id = compute_tx_id(&namespace, &payload, timestamp, &tags);
-        Ok(Transaction {
-            id,
-            namespace,
-            payload,
-            timestamp,
-            tags,
-            signature,
-        })
+        Ok(())
     }
 
     /// 저장된 트랜잭션의 ID가 실제 내용과 일치하는지 재계산으로 검증한다.
@@ -447,6 +460,8 @@ fn merkle_root(tx_ids: &[&str]) -> String {
 //     "mantis_head"       → bincode((len, head_hash)) (mantis 어댑터 헤드)
 //   mantis_blocks : mantis-cad 블록 원본 JSON.  key = index(u64 BE) → raw bytes
 //                   (수신 바이트 그대로 보존 — 해시/서명 재검증 가능)
+//   mantis_outbox : 미확정 감사 앵커. key = tx ID → bincode(Transaction)
+//                   (원본과 원자 저장하고 코어 블록 커밋과 함께 제거)
 
 #[derive(Clone)]
 pub(crate) struct Store {
@@ -455,6 +470,7 @@ pub(crate) struct Store {
     state: sled::Tree,
     signatures: sled::Tree,
     pub(crate) mantis_blocks: sled::Tree,
+    pub(crate) mantis_outbox: sled::Tree,
 }
 
 /// 체인 검증 결과 리포트
@@ -479,12 +495,14 @@ impl Store {
         let blocks = db.open_tree("blocks")?;
         let state = db.open_tree("state")?;
         let mantis_blocks = db.open_tree("mantis_blocks")?;
+        let mantis_outbox = db.open_tree("mantis_outbox")?;
         let signatures = db.open_tree("network_signatures")?;
         Ok(Store {
             db,
             blocks,
             state,
             mantis_blocks,
+            mantis_outbox,
             signatures,
         })
     }
@@ -583,8 +601,13 @@ impl Store {
             }
         }
 
-        (&self.blocks, &self.state, &self.signatures)
-            .transaction(|(blocks_tx, state_tx, signatures_tx)| {
+        (
+            &self.blocks,
+            &self.state,
+            &self.signatures,
+            &self.mantis_outbox,
+        )
+            .transaction(|(blocks_tx, state_tx, signatures_tx, outbox_tx)| {
                 blocks_tx.insert(&height_be, block_bytes.as_slice())?;
                 if let Some(signature) = signature {
                     signatures_tx.insert(&height_be, signature.as_bytes())?;
@@ -598,6 +621,9 @@ impl Store {
                 }
                 for (key, val) in &tag_inserts {
                     state_tx.insert(key.as_slice(), val.as_slice())?;
+                }
+                for tx in &block.transactions {
+                    outbox_tx.remove(tx.id.as_bytes())?;
                 }
                 Ok::<(), sled::transaction::ConflictableTransactionError<()>>(())
             })
@@ -677,15 +703,33 @@ impl Store {
         len: u64,
         head_hash: &str,
     ) -> Result<()> {
+        self.mantis_commit_with_anchors(new_blocks, len, head_hash, &[])
+    }
+
+    /// 원본·헤드·고정 ID 감사 앵커를 함께 커밋해 재시작 후에도 재제출한다.
+    pub(crate) fn mantis_commit_with_anchors(
+        &self,
+        new_blocks: &[(u64, String)],
+        len: u64,
+        head_hash: &str,
+        anchors: &[Transaction],
+    ) -> Result<()> {
         use sled::transaction::TransactionError;
         use sled::Transactional;
         let meta = bincode::serialize(&(len, head_hash.to_string()))?;
-        (&self.mantis_blocks, &self.state)
-            .transaction(|(mb, st)| {
+        let anchors = anchors
+            .iter()
+            .map(|tx| Ok((tx.id.as_bytes(), bincode::serialize(tx)?)))
+            .collect::<Result<Vec<_>>>()?;
+        (&self.mantis_blocks, &self.state, &self.mantis_outbox)
+            .transaction(|(mb, st, outbox)| {
                 for (index, raw) in new_blocks {
                     mb.insert(&index.to_be_bytes(), raw.as_bytes())?;
                 }
                 st.insert(b"mantis_head", meta.as_slice())?;
+                for (id, bytes) in &anchors {
+                    outbox.insert(*id, bytes.as_slice())?;
+                }
                 Ok::<(), sled::transaction::ConflictableTransactionError<()>>(())
             })
             .map_err(|e| match e {
@@ -838,6 +882,8 @@ pub(crate) struct Chain {
     batch_threshold: usize,
     /// mantis 어댑터의 헤드 (블록 수, 헤드 해시) — sled "mantis_head" 와 동기화
     pub mantis_head: Mutex<(u64, String)>,
+    /// 제한된 outbox 순회를 이어가 영구 오류 항목 뒤의 앵커도 재시도한다.
+    mantis_retry_cursor: Mutex<Option<Vec<u8>>>,
     /// /upload 응답의 번들 URL 생성용 외부 접근 베이스 URL
     pub public_url: String,
     pub network: network::Network,
@@ -864,6 +910,7 @@ impl Chain {
             produce_signal: Notify::new(),
             batch_threshold: config.batch_threshold,
             mantis_head: Mutex::new(mantis_head),
+            mantis_retry_cursor: Mutex::new(None),
             public_url: config.public_url.trim_end_matches('/').to_string(),
             network,
             write_token: config.write_token.clone(),
@@ -881,14 +928,27 @@ impl Chain {
         signature: Option<String>,
         tags: Vec<(String, String)>,
     ) -> Result<(String, SubmitOutcome)> {
+        self.submit_prepared_tx(Transaction::new(namespace, payload, signature, tags)?)
+            .await
+    }
+
+    /// 영속 outbox 재시도에서는 timestamp/ID를 유지한 트랜잭션을 제출한다.
+    pub(crate) async fn submit_prepared_tx(
+        &self,
+        tx: Transaction,
+    ) -> Result<(String, SubmitOutcome)> {
         if self.network.config.role == network::Role::Follower {
             return Err(ChainError::InvalidTx(
                 "follower nodes do not accept writes".into(),
             ));
         }
-        let tx = Transaction::new(namespace, payload, signature, tags)?;
+        tx.validate()?;
+        if !tx.verify_id() {
+            return Err(ChainError::Integrity("transaction ID mismatch".into()));
+        }
         let id = tx.id.clone();
-
+        // ID 검사도 멤풀 락 아래에서 수행해 커밋 직후의 재제출 경합을 막는다.
+        let mut pool = self.mempool.lock().await;
         // 이미 커밋된 트랜잭션이면 그대로 알려준다 (멱등 제출 지원)
         if let Some(height) = self.store.tx_height(&id)? {
             return Ok((id, SubmitOutcome::AlreadyCommitted { height }));
@@ -896,7 +956,6 @@ impl Chain {
 
         // 멤풀 락 아래에서 ID·태그 멱등 검사와 삽입을 원자적으로 수행한다.
         // (락 밖에서 검사하면 동시 제출이 둘 다 통과하는 TOCTOU 가 생긴다)
-        let mut pool = self.mempool.lock().await;
         if pool.ids.contains(&id) {
             return Ok((id, SubmitOutcome::AlreadyPending));
         }
@@ -1136,6 +1195,9 @@ async fn block_producer(
             _ = shutdown.changed() => break,
         }
         loop {
+            if let Err(e) = mantis::retry_anchors(&chain).await {
+                log_line(&format!("mantis 앵커 재시도 오류(다음 주기에 재시도): {e}"));
+            }
             match chain.seal_pending_block().await {
                 Ok(Some(block)) => {
                     log_line(&format!(

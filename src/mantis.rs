@@ -28,7 +28,7 @@
 //! 해시 재계산, ed25519 서명)까지만 수행한다. PoA 전제(신뢰된 소수의 제출자)
 //! 하에서 클라이언트가 이미 리플레이를 통과시킨 블록만 푸시하므로 충분하다.
 
-use crate::{json_body, Chain, ChainError, Result, Store, SubmitOutcome};
+use crate::{json_body, Chain, ChainError, Result, Store, SubmitOutcome, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
@@ -402,29 +402,86 @@ enum AnchorSubmitError {
     Submit(#[from] ChainError),
 }
 
-/// 원본 병합과 별개인 감사 앵커 제출. 큐 포화도 미접수 오류로 구분한다.
-async fn submit_anchor(
-    chain: &Chain,
-    index: u64,
-    hash: &str,
-    author: &str,
-) -> std::result::Result<(), AnchorSubmitError> {
-    let anchor = serde_json::json!({
+/// 재시도에도 같은 ID를 쓰도록 최초 병합 시점의 트랜잭션 전체를 보존한다.
+fn anchor_transaction(index: u64, hash: &str, author: &str) -> Transaction {
+    let payload = serde_json::json!({
         "type": "mantis_block_anchor",
         "index": index,
         "hash": hash,
         "author": author,
     })
     .to_string();
-    let (_, outcome) = chain
-        .submit_tx("mantis-cad".to_string(), anchor, None, Vec::new())
-        .await?;
+    let namespace = "mantis-cad".to_string();
+    let timestamp = crate::now_millis();
+    // 코어 크기 제한 검사는 제출 시 수행한다. 앵커가 너무 큰 경우에도
+    // 기존 원본 병합 계약을 유지하고 실패 항목을 outbox에 남긴다.
+    Transaction {
+        id: crate::compute_tx_id(&namespace, &payload, timestamp, &[]),
+        namespace,
+        payload,
+        timestamp,
+        tags: Vec::new(),
+        signature: None,
+    }
+}
+
+/// 원본 병합과 별개인 감사 앵커 제출. 큐 포화도 미접수 오류로 구분한다.
+async fn submit_anchor(
+    chain: &Chain,
+    tx: Transaction,
+) -> std::result::Result<(), AnchorSubmitError> {
+    let (_, outcome) = chain.submit_prepared_tx(tx).await?;
     match outcome {
         SubmitOutcome::Queued
         | SubmitOutcome::AlreadyPending
         | SubmitOutcome::AlreadyCommitted { .. } => Ok(()),
         SubmitOutcome::PoolFull => Err(AnchorSubmitError::PoolFull),
     }
+}
+
+/// 생산 주기마다 제한된 수의 영속 앵커를 재제출한다. 큐 접수만으로는
+/// 제거하지 않으며, 코어 블록 커밋이 outbox 제거까지 원자적으로 수행한다.
+pub(crate) async fn retry_anchors(chain: &Chain) -> Result<()> {
+    retry_anchors_bounded(chain, crate::MAX_BLOCK_TXS).await
+}
+
+async fn retry_anchors_bounded(chain: &Chain, limit: usize) -> Result<()> {
+    if chain.network.config.role == crate::network::Role::Follower {
+        return Ok(());
+    }
+    let mut cursor = chain.mantis_retry_cursor.lock().await;
+    let mut entries = match cursor.as_ref() {
+        Some(id) => chain.store.mantis_outbox.range((
+            std::ops::Bound::Excluded(id.clone()),
+            std::ops::Bound::Unbounded,
+        )),
+        None => chain.store.mantis_outbox.iter(),
+    };
+    for _ in 0..limit {
+        let Some(entry) = entries.next() else {
+            *cursor = None;
+            break;
+        };
+        let (key, raw) = entry?;
+        let attempt = async {
+            let tx: Transaction = bincode::deserialize(&raw).map_err(ChainError::from)?;
+            if key.as_ref() != tx.id.as_bytes() {
+                return Err(ChainError::Integrity("mantis outbox ID mismatch".into()).into());
+            }
+            submit_anchor(chain, tx).await
+        }
+        .await;
+        match attempt {
+            Ok(()) => {}
+            Err(AnchorSubmitError::PoolFull) => break,
+            Err(e) => crate::log_line(&format!(
+                "경고: mantis 앵커 재시도 실패: tx={}, 원인={e} (outbox 유지)",
+                String::from_utf8_lossy(&key)
+            )),
+        }
+        *cursor = Some(key.to_vec());
+    }
+    Ok(())
 }
 
 /// POST /api/blocks → fast-forward 병합 (mantis-chain `try_extend` 의 의미론)
@@ -522,9 +579,14 @@ pub(crate) async fn post_blocks(chain: &Chain, body: &[u8]) -> (u16, String) {
             .iter()
             .map(|(i, _, _, raw)| (*i, raw.clone()))
             .collect();
-        if let Err(e) = chain
-            .store
-            .mantis_commit(&to_store, new_len, &new_head_hash)
+        let anchors: Vec<Transaction> = appended
+            .iter()
+            .map(|(index, hash, author, _)| anchor_transaction(*index, hash, author))
+            .collect();
+        if let Err(e) =
+            chain
+                .store
+                .mantis_commit_with_anchors(&to_store, new_len, &new_head_hash, &anchors)
         {
             return (
                 500,
@@ -540,11 +602,11 @@ pub(crate) async fn post_blocks(chain: &Chain, body: &[u8]) -> (u16, String) {
             crate::log_line(&format!("경고: mantis 커밋 flush 실패 (커밋은 유효): {e}"));
         }
         // tomei 코어 체인에 감사(audit) 앵커 기록 — 실패해도 병합은 유효
-        for (index, hash, author, _) in &appended {
-            if let Err(e) = submit_anchor(chain, *index, hash, author).await {
+        for ((index, hash, _, _), anchor) in appended.iter().zip(anchors) {
+            if let Err(e) = submit_anchor(chain, anchor).await {
                 crate::log_line(&format!(
                     "경고: mantis 앵커 제출 실패: index={index}, hash={hash}, 원인={e} \
-                     (원본 병합은 유효; 자동 재시도 없음)"
+                     (원본 병합은 유효; outbox에서 재시도 예정)"
                 ));
             }
         }
@@ -569,6 +631,9 @@ pub(crate) async fn post_blocks(chain: &Chain, body: &[u8]) -> (u16, String) {
 
 #[cfg(test)]
 mod anchor_tests;
+
+#[cfg(test)]
+mod outbox_tests;
 
 #[cfg(test)]
 mod tests {
