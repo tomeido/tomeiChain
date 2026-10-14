@@ -684,11 +684,19 @@ impl Store {
 
     /// mantis 어댑터 헤드 메타 (블록 수, 헤드 해시)
     pub(crate) fn mantis_head_meta(&self) -> Result<Option<(u64, String)>> {
-        Ok(self
-            .state
+        use bincode::Options;
+
+        self.state
             .get(b"mantis_head")?
-            .map(|b| bincode::deserialize(&b))
-            .transpose()?)
+            .map(|b| {
+                // bincode::serialize의 기존 고정 폭 형식을 유지하되 잔여 바이트는 거부.
+                bincode::DefaultOptions::new()
+                    .with_fixint_encoding()
+                    .reject_trailing_bytes()
+                    .deserialize(&b)
+                    .map_err(|e| ChainError::Integrity(format!("mantis 헤드 메타 파싱 실패: {e}")))
+            })
+            .transpose()
     }
 
     /// mantis 블록(원본 JSON 바이트) 조회

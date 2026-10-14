@@ -248,28 +248,81 @@ fn hex_decode(s: &str) -> Option<Vec<u8>> {
 }
 
 // ---------------------------------------------------------------------------
-// 초기화 — 제네시스 생성 또는 기존 헤드 복원
+// 초기화 — 제네시스 생성 또는 저장 이력 검증 후 헤드 복원
 // ---------------------------------------------------------------------------
 
-/// 부팅 시 mantis 체인 헤드를 복원한다. 최초 구동이면 정식 제네시스를 만들어
-/// 커밋한다. 반환값: (블록 수 len, 헤드 해시)
-pub(crate) fn init(store: &Store) -> Result<(u64, String)> {
-    if let Some((len, head)) = store.mantis_head_meta()? {
-        // 헤드가 가리키는 블록이 실제로 존재하는지 확인
-        if len == 0 || store.mantis_get_raw(len - 1)?.is_none() {
+/// 저장된 원본을 수정하지 않고 키·블록 연결·해시·서명·헤드 메타를 검증한다.
+fn verify_stored_history(store: &Store, len: u64, head: &str) -> Result<()> {
+    if len == 0 {
+        return Err(ChainError::Integrity(
+            "mantis 헤드의 블록 수가 0입니다".into(),
+        ));
+    }
+    let mut count = 0u64;
+    let mut prev_hash = GENESIS_PREV_HASH.to_string();
+    // 메타의 len을 신뢰해 조회하지 않고 실제 트리를 순회한다. head 뒤의 잔존
+    // 블록과 잘못된 키도 탐지하며, 이력 전체를 메모리에 적재하지 않는다.
+    for entry in store.mantis_blocks.iter() {
+        let (key, raw) = entry?;
+        if key.as_ref() != count.to_be_bytes() {
             return Err(ChainError::Integrity(format!(
-                "mantis 헤드는 {len}개 블록을 가리키지만 마지막 블록이 없습니다"
+                "mantis 블록 #{count} 의 저장 키가 없거나 연속적이지 않습니다"
             )));
         }
+        let block: MantisBlock = serde_json::from_slice(&raw).map_err(|e| {
+            ChainError::Integrity(format!("mantis 블록 #{count} JSON 파싱 실패: {e}"))
+        })?;
+        if block.index != count || block.prev_hash != prev_hash {
+            return Err(ChainError::Integrity(format!(
+                "mantis 블록 #{count} 의 index 또는 prev_hash 불일치"
+            )));
+        }
+        if block.hash != block.compute_hash() {
+            return Err(ChainError::Integrity(format!(
+                "mantis 블록 #{count} 의 해시 불일치"
+            )));
+        }
+        if count == 0 {
+            // genesis는 서명하지 않는다. sig는 해시 대상이 아니므로 별도 검사.
+            if block.hash != GENESIS_HASH || !block.sig.is_empty() {
+                return Err(ChainError::Integrity("mantis 제네시스 불일치".into()));
+            }
+        } else if !block.verify_sig() || !block.ops.iter().all(|op| validate_op(op)) {
+            return Err(ChainError::Integrity(format!(
+                "mantis 블록 #{count} 의 서명 또는 op 검증 실패"
+            )));
+        }
+        prev_hash = block.hash;
+        count = count
+            .checked_add(1)
+            .ok_or_else(|| ChainError::Integrity("mantis 블록 수 오버플로".into()))?;
+    }
+    if count != len || prev_hash != head {
+        return Err(ChainError::Integrity(format!(
+            "mantis 헤드 메타 불일치: 저장 블록 {count}개, 메타 {len}개 또는 head 해시 불일치"
+        )));
+    }
+    Ok(())
+}
+
+/// 부팅 시 저장 이력을 검증하고 mantis 체인 헤드를 복원한다. 빈 저장소에서만
+/// 정식 제네시스를 만들어 커밋한다. 반환값: (블록 수 len, 헤드 해시)
+pub(crate) fn init(store: &Store) -> Result<(u64, String)> {
+    if let Some((len, head)) = store.mantis_head_meta()? {
+        verify_stored_history(store, len, &head)?;
         return Ok((len, head));
+    }
+    if !store.mantis_blocks.is_empty() {
+        return Err(ChainError::Integrity(
+            "mantis 블록이 있지만 헤드 메타가 없습니다".into(),
+        ));
     }
     let genesis = genesis_block();
     if genesis.hash != GENESIS_HASH {
-        // 이 경고가 보이면 Signable 재구성이 mantis-chain 과 어긋난 것이다.
-        crate::log_line(&format!(
-            "경고: mantis 제네시스 해시 불일치! 계산값 {} ≠ 기대값 {GENESIS_HASH}",
+        return Err(ChainError::Integrity(format!(
+            "mantis 제네시스 해시 불일치: 계산값 {} ≠ 기대값 {GENESIS_HASH}",
             genesis.hash
-        ));
+        )));
     }
     let raw = serde_json::to_string(&genesis)
         .map_err(|e| ChainError::Integrity(format!("제네시스 직렬화 실패: {e}")))?;
@@ -631,6 +684,9 @@ pub(crate) async fn post_blocks(chain: &Chain, body: &[u8]) -> (u16, String) {
 
 #[cfg(test)]
 mod anchor_tests;
+
+#[cfg(test)]
+mod history_tests;
 
 #[cfg(test)]
 mod outbox_tests;
