@@ -1484,12 +1484,7 @@ async fn route(
         ("GET", ["ready"]) => {
             let (state, _) = chain.snapshot().await;
             let sync = chain.network.sync_status.lock().await.clone();
-            let ready = chain.network.config.role == network::Role::Authority
-                || (!sync.halted
-                    && sync
-                        .last_success_ms
-                        .is_some_and(|t| now_millis().saturating_sub(t) < 60_000)
-                    && sync.remote_height.is_some_and(|h| state.height >= h));
+            let ready = sync.is_ready(&chain.network.config, state.height, now_millis());
             (
                 if ready { 200 } else { 503 },
                 json_body(&serde_json::json!({"ready": ready, "sync": sync})),

@@ -19,6 +19,9 @@ const MAX_PEERS: usize = 16;
 const BLOCKS_PER_PEER: u64 = 32;
 const MAX_WIRE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_INFO_BYTES: usize = 16 * 1024;
+const PEER_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+const MIN_READINESS_FRESHNESS: Duration = Duration::from_secs(60);
+const READINESS_SCHEDULING_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -165,6 +168,30 @@ pub(crate) struct SyncStatus {
     pub remote_height: Option<u64>,
     pub active_peer: Option<String>,
     pub halted: bool,
+}
+
+impl SyncStatus {
+    pub(crate) fn is_ready(&self, config: &NetworkConfig, local_height: u64, now_ms: u64) -> bool {
+        if config.role == Role::Authority {
+            return true;
+        }
+        // A caught-up follower only fetches one checkpoint per peer. Allow the
+        // next poll plus every sequential peer request, including failed peers.
+        // A higher authenticated checkpoint still makes us unready immediately
+        // through remote_height while its blocks are being downloaded.
+        let freshness = config
+            .poll_interval
+            .saturating_add(PEER_REQUEST_TIMEOUT.saturating_mul(config.peers.len() as u32))
+            .saturating_add(READINESS_SCHEDULING_GRACE)
+            .max(MIN_READINESS_FRESHNESS);
+        !self.halted
+            && self.last_success_ms.is_some_and(|last_success| {
+                Duration::from_millis(now_ms.saturating_sub(last_success)) < freshness
+            })
+            && self
+                .remote_height
+                .is_some_and(|height| local_height >= height)
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -635,7 +662,7 @@ pub(crate) async fn run_follower(chain: Arc<Chain>, mut shutdown: watch::Receive
     let client = match reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(20))
+        .timeout(PEER_REQUEST_TIMEOUT)
         .user_agent(concat!("tomei-chain/", env!("CARGO_PKG_VERSION")))
         .build()
     {
@@ -692,6 +719,118 @@ mod tests {
     use crate::tests::{temp_dir, test_chain, test_config};
     use std::collections::HashMap;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    fn readiness_config(poll_seconds: u64, peer_count: usize) -> NetworkConfig {
+        let mut config = NetworkConfig::test_authority("");
+        config.role = Role::Follower;
+        config.poll_interval = Duration::from_secs(poll_seconds);
+        config.peers = (0..peer_count)
+            .map(|index| format!("http://127.0.0.1:{}", 10000 + index))
+            .collect();
+        config
+    }
+
+    #[test]
+    fn readiness_allows_polling_and_failed_peers_but_expires_at_the_boundary() {
+        let status = SyncStatus {
+            last_success_ms: Some(1_000_000),
+            remote_height: Some(7),
+            // A failed transport after a successful sync must not veto readiness.
+            last_error: Some("peer request failed".into()),
+            ..SyncStatus::default()
+        };
+        for (poll_seconds, peer_count, freshness_ms) in [
+            (2, 1, 60_000),
+            (60, 1, 85_000),
+            (2, 4, 87_000),
+            (60, MAX_PEERS, 385_000),
+        ] {
+            let config = readiness_config(poll_seconds, peer_count);
+            assert!(status.is_ready(&config, 7, 1_000_000 + freshness_ms - 1));
+            assert!(!status.is_ready(&config, 7, 1_000_000 + freshness_ms));
+            if freshness_ms > 60_000 {
+                assert!(status.is_ready(&config, 7, 1_060_001));
+            }
+        }
+    }
+
+    #[test]
+    fn readiness_requires_sync_evidence_caught_up_height_and_no_halt() {
+        let config = readiness_config(60, 4);
+        let status = SyncStatus {
+            last_success_ms: Some(1_000_000),
+            remote_height: Some(7),
+            ..SyncStatus::default()
+        };
+        assert!(status.is_ready(&config, 7, 1_000_001));
+        assert!(status.is_ready(&config, 8, 1_000_001));
+        assert!(!status.is_ready(&config, 6, 1_000_001));
+        for unready in [
+            SyncStatus::default(),
+            SyncStatus {
+                last_success_ms: None,
+                ..status.clone()
+            },
+            SyncStatus {
+                remote_height: None,
+                ..status.clone()
+            },
+            SyncStatus {
+                halted: true,
+                ..status.clone()
+            },
+        ] {
+            assert!(!unready.is_ready(&config, 7, 1_000_001));
+        }
+        let mut authority = config;
+        authority.role = Role::Authority;
+        assert!(SyncStatus {
+            halted: true,
+            ..SyncStatus::default()
+        }
+        .is_ready(&authority, 0, 1_000_001));
+    }
+
+    #[tokio::test]
+    async fn readiness_route_uses_configured_freshness_and_keeps_stale_and_halted_unready() {
+        let (chain, path) = test_chain();
+        let mut chain = Arc::try_unwrap(chain).ok().unwrap();
+        assert_eq!(
+            crate::route(&chain, "GET", "/ready", None, b"").await.0,
+            200
+        );
+        chain.network.config = readiness_config(60, 1);
+        *chain.network.sync_status.lock().await = SyncStatus {
+            last_success_ms: Some(crate::now_millis() - 60_001),
+            remote_height: Some(0),
+            ..SyncStatus::default()
+        };
+        let (code, body) = crate::route(&chain, "GET", "/ready", None, b"").await;
+        assert_eq!(code, 200);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()["ready"],
+            true
+        );
+
+        chain.network.sync_status.lock().await.last_success_ms = Some(crate::now_millis() - 85_000);
+        let (code, body) = crate::route(&chain, "GET", "/ready", None, b"").await;
+        assert_eq!(code, 503);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()["ready"],
+            false
+        );
+        {
+            let mut status = chain.network.sync_status.lock().await;
+            status.last_success_ms = Some(crate::now_millis());
+            status.halted = true;
+        }
+        assert_eq!(
+            crate::route(&chain, "GET", "/ready", None, b"").await.0,
+            503
+        );
+        drop(chain);
+        fs::remove_dir_all(path).unwrap();
+    }
 
     fn follower_config(directory: &str, authority: &Network) -> crate::Config {
         let mut config = test_config(directory.to_owned());
@@ -831,7 +970,7 @@ mod tests {
         let (authority, authority_path) = test_chain();
         let original = seal(&authority, "history").await;
         let follower_path = temp_dir("fork-follower");
-        let (follower, _) =
+        let (mut follower, _) =
             Chain::bootstrap(&follower_config(&follower_path, &authority.network)).unwrap();
         follower
             .append_replica(
@@ -871,6 +1010,20 @@ mod tests {
             Err(error) => error,
         };
         assert!(failure.conflict);
+        Arc::get_mut(&mut follower).unwrap().network.config.peers = vec![url];
+        follower.network.sync_status.lock().await.last_success_ms = Some(crate::now_millis());
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            run_follower(follower.clone(), shutdown_rx),
+        )
+        .await
+        .expect("conflicting authority history must halt the follower loop");
+        assert!(follower.network.sync_status.lock().await.halted);
+        assert_eq!(
+            crate::route(&follower, "GET", "/ready", None, b"").await.0,
+            503
+        );
         assert_eq!(follower.store.get_block(1).unwrap(), Some(original));
         server.abort();
         drop((authority, follower));
