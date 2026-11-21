@@ -10,6 +10,7 @@ fn temporary_store() -> Store {
         signatures: db.open_tree("network_signatures").unwrap(),
         mantis_blocks: db.open_tree("mantis_blocks").unwrap(),
         mantis_outbox: db.open_tree("mantis_outbox").unwrap(),
+        explorer: crate::explorer::Index::open(&db).unwrap(),
         db,
     }
 }
