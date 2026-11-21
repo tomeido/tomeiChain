@@ -28,7 +28,7 @@
 //! 해시 재계산, ed25519 서명)까지만 수행한다. PoA 전제(신뢰된 소수의 제출자)
 //! 하에서 클라이언트가 이미 리플레이를 통과시킨 블록만 푸시하므로 충분하다.
 
-use crate::{json_body, Chain, ChainError, Result, Store};
+use crate::{json_body, Chain, ChainError, Result, Store, SubmitOutcome, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
@@ -248,28 +248,81 @@ fn hex_decode(s: &str) -> Option<Vec<u8>> {
 }
 
 // ---------------------------------------------------------------------------
-// 초기화 — 제네시스 생성 또는 기존 헤드 복원
+// 초기화 — 제네시스 생성 또는 저장 이력 검증 후 헤드 복원
 // ---------------------------------------------------------------------------
 
-/// 부팅 시 mantis 체인 헤드를 복원한다. 최초 구동이면 정식 제네시스를 만들어
-/// 커밋한다. 반환값: (블록 수 len, 헤드 해시)
-pub(crate) fn init(store: &Store) -> Result<(u64, String)> {
-    if let Some((len, head)) = store.mantis_head_meta()? {
-        // 헤드가 가리키는 블록이 실제로 존재하는지 확인
-        if len == 0 || store.mantis_get_raw(len - 1)?.is_none() {
+/// 저장된 원본을 수정하지 않고 키·블록 연결·해시·서명·헤드 메타를 검증한다.
+fn verify_stored_history(store: &Store, len: u64, head: &str) -> Result<()> {
+    if len == 0 {
+        return Err(ChainError::Integrity(
+            "mantis 헤드의 블록 수가 0입니다".into(),
+        ));
+    }
+    let mut count = 0u64;
+    let mut prev_hash = GENESIS_PREV_HASH.to_string();
+    // 메타의 len을 신뢰해 조회하지 않고 실제 트리를 순회한다. head 뒤의 잔존
+    // 블록과 잘못된 키도 탐지하며, 이력 전체를 메모리에 적재하지 않는다.
+    for entry in store.mantis_blocks.iter() {
+        let (key, raw) = entry?;
+        if key.as_ref() != count.to_be_bytes() {
             return Err(ChainError::Integrity(format!(
-                "mantis 헤드는 {len}개 블록을 가리키지만 마지막 블록이 없습니다"
+                "mantis 블록 #{count} 의 저장 키가 없거나 연속적이지 않습니다"
             )));
         }
+        let block: MantisBlock = serde_json::from_slice(&raw).map_err(|e| {
+            ChainError::Integrity(format!("mantis 블록 #{count} JSON 파싱 실패: {e}"))
+        })?;
+        if block.index != count || block.prev_hash != prev_hash {
+            return Err(ChainError::Integrity(format!(
+                "mantis 블록 #{count} 의 index 또는 prev_hash 불일치"
+            )));
+        }
+        if block.hash != block.compute_hash() {
+            return Err(ChainError::Integrity(format!(
+                "mantis 블록 #{count} 의 해시 불일치"
+            )));
+        }
+        if count == 0 {
+            // genesis는 서명하지 않는다. sig는 해시 대상이 아니므로 별도 검사.
+            if block.hash != GENESIS_HASH || !block.sig.is_empty() {
+                return Err(ChainError::Integrity("mantis 제네시스 불일치".into()));
+            }
+        } else if !block.verify_sig() || !block.ops.iter().all(|op| validate_op(op)) {
+            return Err(ChainError::Integrity(format!(
+                "mantis 블록 #{count} 의 서명 또는 op 검증 실패"
+            )));
+        }
+        prev_hash = block.hash;
+        count = count
+            .checked_add(1)
+            .ok_or_else(|| ChainError::Integrity("mantis 블록 수 오버플로".into()))?;
+    }
+    if count != len || prev_hash != head {
+        return Err(ChainError::Integrity(format!(
+            "mantis 헤드 메타 불일치: 저장 블록 {count}개, 메타 {len}개 또는 head 해시 불일치"
+        )));
+    }
+    Ok(())
+}
+
+/// 부팅 시 저장 이력을 검증하고 mantis 체인 헤드를 복원한다. 빈 저장소에서만
+/// 정식 제네시스를 만들어 커밋한다. 반환값: (블록 수 len, 헤드 해시)
+pub(crate) fn init(store: &Store) -> Result<(u64, String)> {
+    if let Some((len, head)) = store.mantis_head_meta()? {
+        verify_stored_history(store, len, &head)?;
         return Ok((len, head));
+    }
+    if !store.mantis_blocks.is_empty() {
+        return Err(ChainError::Integrity(
+            "mantis 블록이 있지만 헤드 메타가 없습니다".into(),
+        ));
     }
     let genesis = genesis_block();
     if genesis.hash != GENESIS_HASH {
-        // 이 경고가 보이면 Signable 재구성이 mantis-chain 과 어긋난 것이다.
-        crate::log_line(&format!(
-            "경고: mantis 제네시스 해시 불일치! 계산값 {} ≠ 기대값 {GENESIS_HASH}",
+        return Err(ChainError::Integrity(format!(
+            "mantis 제네시스 해시 불일치: 계산값 {} ≠ 기대값 {GENESIS_HASH}",
             genesis.hash
-        ));
+        )));
     }
     let raw = serde_json::to_string(&genesis)
         .map_err(|e| ChainError::Integrity(format!("제네시스 직렬화 실패: {e}")))?;
@@ -394,6 +447,96 @@ async fn get_blocks_bounded(
     (200, output)
 }
 
+#[derive(Debug, thiserror::Error)]
+enum AnchorSubmitError {
+    #[error("멤풀 포화(PoolFull): 앵커가 접수되지 않았습니다")]
+    PoolFull,
+    #[error(transparent)]
+    Submit(#[from] ChainError),
+}
+
+/// 재시도에도 같은 ID를 쓰도록 최초 병합 시점의 트랜잭션 전체를 보존한다.
+fn anchor_transaction(index: u64, hash: &str, author: &str) -> Transaction {
+    let payload = serde_json::json!({
+        "type": "mantis_block_anchor",
+        "index": index,
+        "hash": hash,
+        "author": author,
+    })
+    .to_string();
+    let namespace = "mantis-cad".to_string();
+    let timestamp = crate::now_millis();
+    // 코어 크기 제한 검사는 제출 시 수행한다. 앵커가 너무 큰 경우에도
+    // 기존 원본 병합 계약을 유지하고 실패 항목을 outbox에 남긴다.
+    Transaction {
+        id: crate::compute_tx_id(&namespace, &payload, timestamp, &[]),
+        namespace,
+        payload,
+        timestamp,
+        tags: Vec::new(),
+        signature: None,
+    }
+}
+
+/// 원본 병합과 별개인 감사 앵커 제출. 큐 포화도 미접수 오류로 구분한다.
+async fn submit_anchor(
+    chain: &Chain,
+    tx: Transaction,
+) -> std::result::Result<(), AnchorSubmitError> {
+    let (_, outcome) = chain.submit_prepared_tx(tx).await?;
+    match outcome {
+        SubmitOutcome::Queued
+        | SubmitOutcome::AlreadyPending
+        | SubmitOutcome::AlreadyCommitted { .. } => Ok(()),
+        SubmitOutcome::PoolFull => Err(AnchorSubmitError::PoolFull),
+    }
+}
+
+/// 생산 주기마다 제한된 수의 영속 앵커를 재제출한다. 큐 접수만으로는
+/// 제거하지 않으며, 코어 블록 커밋이 outbox 제거까지 원자적으로 수행한다.
+pub(crate) async fn retry_anchors(chain: &Chain) -> Result<()> {
+    retry_anchors_bounded(chain, crate::MAX_BLOCK_TXS).await
+}
+
+async fn retry_anchors_bounded(chain: &Chain, limit: usize) -> Result<()> {
+    if chain.network.config.role == crate::network::Role::Follower {
+        return Ok(());
+    }
+    let mut cursor = chain.mantis_retry_cursor.lock().await;
+    let mut entries = match cursor.as_ref() {
+        Some(id) => chain.store.mantis_outbox.range((
+            std::ops::Bound::Excluded(id.clone()),
+            std::ops::Bound::Unbounded,
+        )),
+        None => chain.store.mantis_outbox.iter(),
+    };
+    for _ in 0..limit {
+        let Some(entry) = entries.next() else {
+            *cursor = None;
+            break;
+        };
+        let (key, raw) = entry?;
+        let attempt = async {
+            let tx: Transaction = bincode::deserialize(&raw).map_err(ChainError::from)?;
+            if key.as_ref() != tx.id.as_bytes() {
+                return Err(ChainError::Integrity("mantis outbox ID mismatch".into()).into());
+            }
+            submit_anchor(chain, tx).await
+        }
+        .await;
+        match attempt {
+            Ok(()) => {}
+            Err(AnchorSubmitError::PoolFull) => break,
+            Err(e) => crate::log_line(&format!(
+                "경고: mantis 앵커 재시도 실패: tx={}, 원인={e} (outbox 유지)",
+                String::from_utf8_lossy(&key)
+            )),
+        }
+        *cursor = Some(key.to_vec());
+    }
+    Ok(())
+}
+
 /// POST /api/blocks → fast-forward 병합 (mantis-chain `try_extend` 의 의미론)
 ///
 /// - 이미 아는 (index, hash) 블록은 건너뜀 (재푸시 멱등)
@@ -489,9 +632,14 @@ pub(crate) async fn post_blocks(chain: &Chain, body: &[u8]) -> (u16, String) {
             .iter()
             .map(|(i, _, _, raw)| (*i, raw.clone()))
             .collect();
-        if let Err(e) = chain
-            .store
-            .mantis_commit(&to_store, new_len, &new_head_hash)
+        let anchors: Vec<Transaction> = appended
+            .iter()
+            .map(|(index, hash, author, _)| anchor_transaction(*index, hash, author))
+            .collect();
+        if let Err(e) =
+            chain
+                .store
+                .mantis_commit_with_anchors(&to_store, new_len, &new_head_hash, &anchors)
         {
             return (
                 500,
@@ -507,19 +655,12 @@ pub(crate) async fn post_blocks(chain: &Chain, body: &[u8]) -> (u16, String) {
             crate::log_line(&format!("경고: mantis 커밋 flush 실패 (커밋은 유효): {e}"));
         }
         // tomei 코어 체인에 감사(audit) 앵커 기록 — 실패해도 병합은 유효
-        for (index, hash, author, _) in &appended {
-            let anchor = serde_json::json!({
-                "type": "mantis_block_anchor",
-                "index": index,
-                "hash": hash,
-                "author": author,
-            })
-            .to_string();
-            if let Err(e) = chain
-                .submit_tx("mantis-cad".to_string(), anchor, None, Vec::new())
-                .await
-            {
-                crate::log_line(&format!("mantis 앵커 기록 실패(무시): {e}"));
+        for ((index, hash, _, _), anchor) in appended.iter().zip(anchors) {
+            if let Err(e) = submit_anchor(chain, anchor).await {
+                crate::log_line(&format!(
+                    "경고: mantis 앵커 제출 실패: index={index}, hash={hash}, 원인={e} \
+                     (원본 병합은 유효; outbox에서 재시도 예정)"
+                ));
             }
         }
         crate::log_line(&format!(
@@ -542,6 +683,15 @@ pub(crate) async fn post_blocks(chain: &Chain, body: &[u8]) -> (u16, String) {
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
+mod anchor_tests;
+
+#[cfg(test)]
+mod history_tests;
+
+#[cfg(test)]
+mod outbox_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
@@ -554,7 +704,12 @@ mod tests {
     }
 
     /// 테스트용 서명 블록 생성기 — mantis-chain 의 append 와 동일한 절차
-    fn signed_block(key: &SigningKey, index: u64, prev_hash: &str, ops_json: &[&str]) -> String {
+    pub(super) fn signed_block(
+        key: &SigningKey,
+        index: u64,
+        prev_hash: &str,
+        ops_json: &[&str],
+    ) -> String {
         let ops: Vec<Box<RawValue>> = ops_json
             .iter()
             .map(|s| RawValue::from_string(s.to_string()).unwrap())
@@ -576,7 +731,7 @@ mod tests {
         serde_json::to_string(&block).unwrap()
     }
 
-    const OP_ADD: &str = r#"{"op":"AddNode","id":"000102030405060708090a0b0c0d0e0f","type_name":"circle","pos":[120.0,80.0]}"#;
+    pub(super) const OP_ADD: &str = r#"{"op":"AddNode","id":"000102030405060708090a0b0c0d0e0f","type_name":"circle","pos":[120.0,80.0]}"#;
 
     #[tokio::test]
     async fn oversized_history_is_explicit_and_pagination_preserves_original_bytes() {

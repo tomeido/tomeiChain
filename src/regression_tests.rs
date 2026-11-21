@@ -3,6 +3,35 @@
 use crate::*;
 
 #[test]
+fn tx_height_handles_missing_valid_and_corrupted_indexes() {
+    let dir = tests::temp_dir("tx-index-regression");
+    let store = Store::open(&dir).unwrap();
+    let tx_id = "index-regression";
+    let key = format!("tx:{tx_id}");
+
+    assert_eq!(store.tx_height(tx_id).unwrap(), None);
+    for height in [0_u64, 0x0102_0304_0506_0708, u64::MAX] {
+        store
+            .state
+            .insert(key.as_bytes(), &height.to_be_bytes())
+            .unwrap();
+        assert_eq!(store.tx_height(tx_id).unwrap(), Some(height));
+    }
+
+    for length in [0, 7, 9] {
+        store.state.insert(key.as_bytes(), vec![0; length]).unwrap();
+        let result = store.tx_height(tx_id);
+        assert!(
+            matches!(result, Err(ChainError::Integrity(_))),
+            "expected an integrity error for a {length}-byte index, got {result:?}"
+        );
+    }
+
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn rejects_ambiguous_hash_fields_and_excessive_metadata() {
     for (namespace, tags, signature) in [
         ("ns\0other", vec![], None),
