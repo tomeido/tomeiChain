@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import secrets
 import tempfile
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -44,7 +44,59 @@ def pages(node, path, cursor_key, limit=2):
     raise AssertionError("pagination did not terminate")
 
 
-def run(binary):
+def check_browser(node, token):
+    try:
+        from playwright.sync_api import expect, sync_playwright
+    except ImportError as error:
+        raise RuntimeError("--browser requires Python Playwright and its Chromium browser") from error
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        requests = []
+
+        def record_request(request):
+            if request.resource_type == "fetch":
+                requests.append(urlsplit(request.url).path)
+
+        page.on("request", record_request)
+        # Advance exactly one real poll per step, regardless of how long commits take.
+        page.clock.install(time="2026-01-01T00:00:00Z")
+        page.clock.pause_at("2026-01-01T01:00:00Z")
+        page.goto(node.url + "/explorer/")
+        expect(page.locator("#activity-metric")).to_be_visible()
+        requests.clear()
+        page.clock.fast_forward(15_000)
+        expect(page.locator("#refresh")).to_be_enabled()
+        assert requests == ["/status"], requests
+
+        payload = "browser transaction"
+        status, receipt = network.request(node.url, "/tx", {
+            "namespace": "browser", "payload": payload,
+        }, token)
+        assert status in (200, 202), (status, receipt)
+        tx_id = receipt["id"]
+        network.eventually(
+            lambda: network.request(node.url, "/tx/" + tx_id)[1].get("status") == "confirmed",
+            "browser fixture transaction commit",
+        )
+        height = node.info()["height"]
+
+        requests.clear()
+        page.clock.fast_forward(15_000)
+        expect(page.locator(f'#view a[href="#/tx/{tx_id}"]')).to_be_visible()
+        expected = ["/explorer/api/blocks", "/explorer/api/transactions", "/status"]
+        assert sorted(requests) == expected, requests
+        page.locator("#activity-metric").select_option("payload_bytes")
+        block_link = page.locator(f'#activity-chart a[href="#/block/{height}"]')
+        expect(block_link.locator("meter")).to_have_attribute("value", str(len(payload.encode())))
+        block_link.click()
+        expect(page.get_by_role("heading", name=f"블록 #{height}", exact=True)).to_be_visible()
+        browser.close()
+    print("PASS: single idle status request, live block and transaction, chart to block detail", flush=True)
+
+
+def run(binary, browser=False):
     with tempfile.TemporaryDirectory(prefix="tomei-explorer-smoke-") as temporary:
         token = secrets.token_hex(24)
         node = network.Node(binary, Path(temporary), "explorer",
@@ -132,6 +184,8 @@ def run(binary):
             assert node.info()["tip_hash"] == info["tip_hash"]
             assert check_json(node, "/verify")["ok"] is True
             print("PASS: index persistence and unchanged chain integrity after restart", flush=True)
+            if browser:
+                check_browser(node, token)
         except Exception:
             if node.log.exists():
                 print(node.log.read_text(errors="replace")[-10000:])
@@ -143,5 +197,7 @@ def run(binary):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=Path("target/debug/tomei-chain"))
+    parser.add_argument("--browser", action="store_true",
+                        help="also check dashboard polling and block navigation with Playwright Chromium")
     args = parser.parse_args()
-    run(args.binary.resolve(strict=True))
+    run(args.binary.resolve(strict=True), args.browser)

@@ -28,81 +28,165 @@
     if (seconds < 86400) return `${Math.floor(seconds / 3600)}시간 전`;
     return `${num(Math.floor(seconds / 86400))}일 전`;
   };
+  const relativeTime = (time) => `<time data-timestamp="${Number(time)}" title="${esc(date(time))}">${ago(time)}</time>`;
+  function updateRelativeTimes() {
+    document.querySelectorAll('[data-timestamp]').forEach(el => {
+      const label = ago(Number(el.dataset.timestamp));
+      if (el.textContent !== label) el.textContent = label;
+    });
+  }
   const bytes = (value) => value < 1024 ? `${num(value)} B` : value < 1048576 ? `${(value/1024).toFixed(1)} KB` : `${(value/1048576).toFixed(2)} MB`;
   const path = (type, value) => `#/${type}/${encodeURIComponent(value)}`;
   const txLink = (id) => `<a class="mono hash-link" href="${path('tx',id)}" title="${esc(id)}">${esc(short(id))}</a>`;
   const nsLink = (ns) => `<a class="namespace-tag" href="${path('namespace',ns)}">${esc(ns)}</a>`;
   const copy = (value) => `<button class="copy-button" data-copy="${esc(value)}" aria-label="복사" title="복사">${icon('copy')}</button>`;
   const hash = (value) => `<span class="mono hash-value">${esc(value || '—')}</span>${value ? copy(value) : ''}`;
-  const loading = '<div class="loading"><span class="spinner"></span>체인 데이터를 불러오고 있습니다.</div>';
+  const loading = '<div class="loading" role="status"><span class="spinner"></span>체인 데이터를 불러오고 있습니다.</div>';
   const empty = (label='아직 기록이 없습니다.') => `<div class="empty-state">${icon('layers')}<p>${esc(label)}</p></div>`;
   const apiBase = new URL('../', location.href).pathname;
-  let requestVersion = 0, snapshot = null, activeDownload = null, lastPage = null;
+  let requestVersion = 0, snapshot = null, activeDownload = null;
+  let displayedPage = null, statusRequest = null, connected = null;
   let pendingRequests = 0;
   const waiters = [];
   async function api(endpoint) {
     if (pendingRequests >= 2) await new Promise(resolve => waiters.push(resolve));
-    pendingRequests++;
+    else pendingRequests++;
     try {
       for (let attempt = 0; attempt < 4; attempt++) {
         let response;
-        try { response = await fetch(apiBase + endpoint, {signal:AbortSignal.timeout(15000), cache:'no-store'}); }
-        catch { throw new Error('노드에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.'); }
-        const data = await response.json();
-        if (response.ok) return data;
-        if (response.status === 503 && attempt < 3) { await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1))); continue; }
-        const error = new Error(data.indexing ? '기록을 색인하고 있습니다. 잠시 후 새로고침해 주세요.' : response.status === 404 ? '일치하는 기록을 찾지 못했습니다.' : response.status === 400 ? '입력한 검색 값이나 페이지 주소를 확인해 주세요.' : '노드가 요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.');
-        error.status = response.status; throw error;
+        try {
+          response = await fetch(apiBase + endpoint, {signal:AbortSignal.timeout(15000), cache:'no-store'});
+        } catch {
+          throw new Error('노드에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.');
+        }
+        if (response.status === 503 && attempt < 3) {
+          await response.body?.cancel();
+          await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1)));
+          continue;
+        }
+        // A reverse proxy can return an HTML error page while the node restarts.
+        const data = await response.json().catch(() => null);
+        if (response.ok && data !== null) return data;
+        let message = '노드 응답을 읽을 수 없습니다. 잠시 후 다시 시도해 주세요.';
+        if (data?.indexing) message = '기록을 색인하고 있습니다. 잠시 후 새로고침해 주세요.';
+        else if (response.status === 404) message = '일치하는 기록을 찾지 못했습니다.';
+        else if (response.status === 400) message = '입력한 검색 값이나 페이지 주소를 확인해 주세요.';
+        const error = new Error(message);
+        error.status = response.status;
+        throw error;
       }
-    } finally { pendingRequests--; const next = waiters.shift(); if (next) next(); }
+    } finally {
+      const next = waiters.shift();
+      if (next) next();
+      else pendingRequests--;
+    }
   }
   function connection(ok) {
+    if (connected === ok) return;
+    connected = ok;
     $('#connection').innerHTML = `<i class="status-dot ${ok ? '' : 'offline'}"></i>${ok ? '노드 연결됨' : '연결 끊김'}`;
     $('#connection').classList.toggle('is-offline', !ok);
   }
-  async function refreshStatus() {
-    try {
-      const [network, status] = await Promise.all([api('network/info'), api('status')]);
-      snapshot = {...status, ...network}; connection(true);
-      $('#updated').textContent = `${new Date().toLocaleTimeString('ko-KR', {hour12:false})} 업데이트 · 15초마다 갱신`;
-      const sync = status.sync || {};
-      $('#notice').innerHTML = sync.halted || sync.last_error ? '<div class="notice warning">노드 동기화에 문제가 있습니다. 표시된 기록이 최신 상태가 아닐 수 있습니다.</div>' : '';
-      return snapshot;
-    } catch (error) {
-      connection(false);
-      $('#notice').innerHTML = '<div class="notice warning">실시간 연결이 끊겼습니다. 다시 연결될 때까지 이전 데이터가 표시될 수 있습니다.</div>';
-      throw error;
+  function refreshStatus() {
+    if (!statusRequest) {
+      statusRequest = api('status').finally(() => { statusRequest = null; });
+    }
+    return statusRequest;
+  }
+
+  function showNotice(message) {
+    const notice = $('#notice');
+    if (notice.textContent !== message) {
+      notice.innerHTML = message ? `<div class="notice warning">${esc(message)}</div>` : '';
     }
   }
+
   function heading(title, subtitle, actions = '') {
-    return `<div class="section-heading"><div><div class="eyebrow">EXPLORE TOMEI</div><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div><div class="actions">${actions}</div></div>`;
+    return `<div class="section-heading"><div><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div><div class="actions">${actions}</div></div>`;
   }
   function panel(title, subtitle, body, link = '') {
     return `<section class="panel"><div class="panel-header"><div><h2>${title}</h2>${subtitle ? `<p>${subtitle}</p>` : ''}</div>${link}</div>${body}</section>`;
   }
   function txTable(items) {
     if (!items.length) return empty('확정된 트랜잭션이 없습니다.');
-    return `<div class="table-wrap"><table><thead><tr><th>트랜잭션 ID</th><th>네임스페이스</th><th>블록</th><th>상태</th><th>기록 시각</th></tr></thead><tbody>${items.map(tx => `<tr><td>${txLink(tx.id)}</td><td>${nsLink(tx.namespace)}</td><td><a class="mono hash-link" href="${path('block',tx.height)}">#${num(tx.height)}</a></td><td><span class="status-badge">${icon('check')} 확정</span></td><td class="time-cell" title="${esc(date(tx.timestamp))}">${esc(ago(tx.timestamp))}</td></tr>`).join('')}</tbody></table></div>`;
+    return `<div class="table-wrap"><table><thead><tr><th>트랜잭션 ID</th><th>네임스페이스</th><th>블록</th><th>상태</th><th>기록 시각</th></tr></thead><tbody>${items.map(tx => `<tr><td>${txLink(tx.id)}</td><td>${nsLink(tx.namespace)}</td><td><a class="mono hash-link" href="${path('block',tx.height)}">#${num(tx.height)}</a></td><td><span class="status-badge">${icon('check')} 확정</span></td><td class="time-cell">${relativeTime(tx.timestamp)}</td></tr>`).join('')}</tbody></table></div>`;
   }
   function blockRows(items) {
-    if (!items.length) return empty();
-    return `<div class="block-list">${items.map(block => `<div class="block-row"><div class="block-symbol">${icon('box')}</div><div class="block-main"><a class="block-height mono" href="${path('block',block.height)}">#${num(block.height)}</a><div class="muted" title="${esc(block.hash)}">${esc(short(block.hash,8))}</div></div><div class="block-meta"><span>${num(block.tx_count)} <span class="muted">Txns</span></span><small title="${esc(date(block.timestamp))}">${ago(block.timestamp)}</small></div><a class="row-arrow" href="${path('block',block.height)}" aria-label="블록 ${block.height} 자세히">${icon('arrow')}</a></div>`).join('')}</div>`;
+    if (!items.length) return empty('표시할 블록이 없습니다.');
+    return `<ol class="block-list">${items.map(block => `
+      <li><a class="block-row" href="${path('block', block.height)}">
+        <span class="block-symbol">${icon('box')}</span>
+        <span class="block-main"><strong class="block-height">#${num(block.height)}</strong>
+          <span class="block-hash" title="${esc(block.hash)}">${esc(short(block.hash, 8))}</span></span>
+        <span class="block-meta">공증 ${num(block.tx_count)}건${relativeTime(block.timestamp)}</span>
+        <span class="row-arrow" aria-hidden="true">${icon('arrow')}</span>
+      </a></li>`).join('')}</ol>`;
   }
-  function stats(data) {
-    const cards = [
-      ['box','최신 블록 높이',`#${num(data.height)}`,`${num(data.height + 1)}개 블록 · 제네시스 포함`],
-      ['arrows','누적 트랜잭션',num(data.total_txs),'체인에 확정된 공증 기록'],
-      ['clock','대기 트랜잭션',num(data.mempool_pending),'블록 포함 대기 중'],
-      ['network','블록 생산 방식','Single authority',data.role === 'authority' ? '현재 노드 · Authority' : '현재 노드 · Follower'],
+
+  function nodeState(s) {
+    if (s.role === 'authority') return '블록 생산 준비';
+    const sync = s.sync || {};
+    if (sync.halted) return '동기화 중단';
+    if (s.ready) return '동기화 완료';
+    if (sync.last_error) return '재시도 중';
+    if (sync.remote_height > s.height) return '동기화 중';
+    return '피어 확인 대기';
+  }
+
+  function stats(s) {
+    const lag = Math.max(0, (s.sync?.remote_height ?? s.height) - s.height);
+    const role = s.role === 'authority' ? 'Authority' : 'Follower';
+    const metrics = [
+      ['최신 블록 높이', `<a href="${path('block', s.height)}">#${num(s.height)}</a>`, `제네시스 포함 ${num(s.height + 1)}개`],
+      ['확정 트랜잭션', `<a href="#/transactions">${num(s.total_txs)}</a>`, '체인 누적 건수'],
+      ['대기 트랜잭션', num(s.mempool_pending), '로컬 멤풀'],
+      ['노드 상태', `<a class="node-state" href="#/network"><i class="status-dot ${s.ready ? '' : 'pending'}"></i>${nodeState(s)}</a>`,
+        lag ? `${role} · ${num(lag)}블록 뒤처짐` : role],
     ];
-    return `<section class="stats-grid" aria-label="체인 통계">${cards.map(([i,label,value,note]) => `<div class="stat-card"><div class="stat-label">${label}<span class="stat-icon">${icon(i)}</span></div><div class="stat-value ${i==='network' ? 'text-value' : ''}">${value}</div><div class="stat-note">${note}</div></div>`).join('')}</section>`;
+    return `<section class="stats-grid" aria-label="체인 상태">${metrics.map(([label, value, note]) => `
+      <div class="stat-card"><div class="stat-label">${label}</div>
+        <div class="stat-value">${value}</div><div class="stat-note">${note}</div>
+      </div>`).join('')}</section>`;
   }
-  async function home() {
-    const [blocks, txs] = await Promise.all([api('explorer/api/blocks?limit=6'), api('explorer/api/transactions?limit=6')]);
-    const ordered = [...blocks.items].reverse();
-    const max = Math.max(1, ...ordered.map(b=>b.tx_count));
-    const activity = `<div class="activity-summary"><span class="muted">최근 ${ordered.length}개 블록의 트랜잭션</span><strong>${num(ordered.reduce((sum,b)=>sum+b.tx_count,0))}<small> Txns</small></strong></div><div class="activity-bars">${ordered.map(b=>`<a class="activity-column" href="${path('block',b.height)}" title="블록 #${b.height}: ${b.tx_count}개 트랜잭션"><span class="activity-bar" data-bar-height="${b.tx_count/max*100}"></span><span class="mono">#${b.height}</span></a>`).join('')}</div><div class="network-note">${icon('clock')} 새로운 공증이 제출되면 블록이 생성됩니다.</div>`;
-    return `${stats(snapshot)}<div class="dashboard-grid">${panel('최근 블록','차곡차곡 쌓이는 체인의 기록',blockRows(blocks.items),'<a class="text-link" href="#/blocks">전체 보기 →</a>')}${panel('온체인 활동','최근 블록별 공증 기록',activity,'<span class="live-label"><i class="status-dot"></i>LIVE</span>')}</div>${panel('최근 트랜잭션','체인에 새겨진 최신 데이터',txTable(txs.items),'<a class="text-link" href="#/transactions">전체 보기 →</a>')}<div class="summary-strip"><span>${icon('layers')} 앱의 기록을 한곳에서</span><p>네임스페이스별로 공증 이력을 모아 확인하세요.</p><a href="#/namespaces" class="text-link">네임스페이스 탐색 →</a></div>`;
+
+  const activityMetrics = {
+    tx_count: {label: '트랜잭션 수', format: value => num(value) + '건'},
+    payload_bytes: {label: '데이터 크기', format: bytes},
+  };
+  let activityMetric = 'tx_count';
+  let activityBlocks = [];
+
+  function activityChart() {
+    if (!activityBlocks.length) return empty('표시할 블록이 없습니다.');
+    const {label, format} = activityMetrics[activityMetric];
+    const values = activityBlocks.map(block => block[activityMetric]);
+    const max = Math.max(1, ...values);
+    const sum = values.reduce((a, b) => a + b, 0);
+    return `<div class="activity-summary"><span>최근 ${num(values.length)}개 블록 합계</span>
+        <strong>${format(sum)}</strong></div>
+      <ol class="chart-list">${activityBlocks.map((block, i) => `
+        <li><a href="${path('block', block.height)}" aria-label="블록 ${num(block.height)}, ${label} ${format(values[i])}">
+          <span>#${num(block.height)}</span>
+          <meter aria-hidden="true" min="0" max="${max}" value="${values[i]}"></meter>
+          <strong>${format(values[i])}</strong>
+        </a></li>`).join('')}</ol>`;
+  }
+
+  document.addEventListener('change', event => {
+    if (event.target.id !== 'activity-metric') return;
+    activityMetric = event.target.value;
+    $('#activity-chart').innerHTML = activityChart();
+  });
+  function home(blocks, txs) {
+    activityBlocks = blocks.items;
+    const select = `<label class="chart-control"><span class="sr-only">블록 활동 지표</span>
+      <select id="activity-metric">${Object.entries(activityMetrics).map(([key, metric]) =>
+        `<option value="${key}"${key === activityMetric ? ' selected' : ''}>${metric.label}</option>`
+      ).join('')}</select></label>`;
+    return stats(snapshot) + `<div class="dashboard-grid">
+      ${panel('최근 블록', '', blockRows(blocks.items), '<a class="text-link" href="#/blocks">모든 블록</a>')}
+      ${panel('블록별 활동', '', `<div id="activity-chart">${activityChart()}</div>`, select)}
+    </div>` + panel('최근 트랜잭션', '', txTable(txs.items), '<a class="text-link" href="#/transactions">모든 트랜잭션</a>');
   }
   function pagination(route, data, cursor) {
     const previous = cursor ? `<a class="button secondary small" href="#/${route}">최신으로</a>` : '';
@@ -112,7 +196,7 @@
   async function blocksPage(params) {
     const cursor = params.get('cursor');
     const data = await api(`explorer/api/blocks?limit=20${cursor ? `&before=${encodeURIComponent(cursor)}` : ''}`);
-    return heading('블록','체인에 연결된 블록과 포함된 공증 기록을 살펴보세요.') + panel('전체 블록',`제네시스를 포함한 ${num(data.total)}개 블록`,data.items.length ? `<div class="table-wrap"><table><thead><tr><th>블록 높이</th><th>블록 해시</th><th>트랜잭션</th><th>데이터 크기</th><th>기록 시각</th></tr></thead><tbody>${data.items.map(b=>`<tr><td><a class="mono hash-link" href="${path('block',b.height)}">#${num(b.height)}</a>${b.height === 0 ? ' <span class="namespace-tag">Genesis</span>' : ''}</td><td><a class="mono hash-link" href="${path('block',b.height)}" title="${esc(b.hash)}">${esc(short(b.hash))}</a></td><td>${num(b.tx_count)}</td><td class="mono muted">${bytes(b.payload_bytes)}</td><td class="time-cell" title="${esc(date(b.timestamp))}">${ago(b.timestamp)}</td></tr>`).join('')}</tbody></table></div>` : empty()) + pagination('blocks',data,cursor);
+    return heading('블록','체인에 연결된 블록과 포함된 공증 기록을 살펴보세요.') + panel('전체 블록',`제네시스를 포함한 ${num(data.total)}개 블록`,data.items.length ? `<div class="table-wrap"><table><thead><tr><th>블록 높이</th><th>블록 해시</th><th>트랜잭션</th><th>데이터 크기</th><th>기록 시각</th></tr></thead><tbody>${data.items.map(b=>`<tr><td><a class="mono hash-link" href="${path('block',b.height)}">#${num(b.height)}</a>${b.height === 0 ? ' <span class="namespace-tag">Genesis</span>' : ''}</td><td><a class="mono hash-link" href="${path('block',b.height)}" title="${esc(b.hash)}">${esc(short(b.hash))}</a></td><td>${num(b.tx_count)}</td><td class="mono muted">${bytes(b.payload_bytes)}</td><td class="time-cell">${relativeTime(b.timestamp)}</td></tr>`).join('')}</tbody></table></div>` : empty()) + pagination('blocks',data,cursor);
   }
   async function transactionsPage(params, namespace) {
     const cursor = params.get('cursor');
@@ -131,16 +215,28 @@
     return heading('네임스페이스','애플리케이션별로 모아 보는 공증 이력.') + `<div class="namespace-grid">${data.items.map(ns=>`<a class="namespace-card" href="${path('namespace',ns.namespace)}"><div class="namespace-top"><span class="block-symbol">${icon('layers')}</span>${icon('arrow')}</div><h2>${esc(ns.namespace)}</h2><p>확정된 공증 기록</p><div class="namespace-count">${num(ns.count)}<small> 트랜잭션</small></div><div class="namespace-bottom"><span>최근 블록</span><strong class="mono">#${num(ns.last_height)}</strong></div></a>`).join('') || empty('아직 네임스페이스가 없습니다.')}</div>` + pagination('namespaces',data,cursor);
   }
   const detail = (label,value) => `<div class="detail-row"><dt>${label}</dt><dd>${value}</dd></div>`;
-  const jsonPanel = (title,value) => panel(title,'',`<div class="code-panel"><pre>${esc(JSON.stringify(value,null,2))}</pre></div>`);
   function downloadAction() { return '<button class="button secondary small" data-download>JSON 내려받기 ↓</button>'; }
   async function blockPage(height, version) {
     if (!/^\d+$/.test(height)) throw new Error('블록 높이는 0 이상의 정수여야 합니다.');
-    const data = await api(`network/block/${height}`);
+    let data;
+    try {
+      data = await api(`network/block/${height}`);
+    } catch (error) {
+      if (error.status !== 404 || Number(height) !== 0 || snapshot.role !== 'follower') throw error;
+      // A new follower has the local genesis block before receiving its first checkpoint.
+      data = {block: await api('block/0'), checkpoint: null};
+    }
     const b = data.block, cp = data.checkpoint, h = b.header;
     if (version === requestVersion) activeDownload = {name:`tomei-block-${h.index}.json`,data};
     const txs = b.transactions.map(tx=>({...tx,height:h.index}));
     const navigation = `<div class="detail-nav">${h.index > 0 ? `<a class="button secondary small" href="${path('block',h.index-1)}">← 이전 블록</a>` : ''}${h.index < snapshot.height ? `<a class="button secondary small" href="${path('block',h.index+1)}">다음 블록 →</a>` : ''}</div>`;
-    return '<a class="back-link" href="#/blocks">← 블록 목록</a>' + heading(`블록 #${num(h.index)}`,h.index === 0 ? 'tomei 체인의 시작, 제네시스 블록입니다.' : '확정된 블록의 데이터와 authority 체크포인트입니다.',downloadAction()) + panel('블록 정보', '', `<dl class="details-grid">${detail('블록 높이',`<strong class="mono">${num(h.index)}</strong>`)}${detail('블록 해시',hash(b.hash))}${detail('이전 블록 해시',h.index ? `<a class="mono hash-link hash-value" href="${path('block',h.index-1)}">${esc(h.prev_block_hash)}</a>${copy(h.prev_block_hash)}` : '제네시스 · 이전 블록 없음')}${detail('머클 루트',hash(h.merkle_root))}${detail('기록 시각',esc(date(h.timestamp)))}${detail('트랜잭션',`${num(b.transactions.length)}개`)}</dl>`) + navigation + panel('포함된 트랜잭션',`${num(b.transactions.length)}개 공증 기록`,txTable(txs)) + panel('Authority 체크포인트','노드가 제공하는 서명 정보입니다. 이 화면에서는 암호학적 서명 검증을 수행하지 않습니다.',`<dl class="details-grid">${detail('공개키',hash(cp.authority_public_key))}${detail('블록 다이제스트',hash(cp.block_digest))}${detail('Ed25519 서명',hash(cp.signature))}</dl>`);
+    const checkpoint = cp
+      ? panel('Authority 체크포인트', '노드가 제공하는 체크포인트 서명입니다.', `<dl class="details-grid">
+          ${detail('공개키', hash(cp.authority_public_key))}
+          ${detail('블록 다이제스트', hash(cp.block_digest))}
+          ${detail('Ed25519 서명', hash(cp.signature))}</dl>`)
+      : panel('Authority 체크포인트', '', '<p class="checkpoint-note">피어에서 제네시스 체크포인트를 받으면 서명이 표시됩니다.</p>');
+    return '<a class="back-link" href="#/blocks">← 블록 목록</a>' + heading(`블록 #${num(h.index)}`,h.index === 0 ? 'tomei 체인의 시작, 제네시스 블록입니다.' : '확정된 블록의 데이터와 authority 체크포인트입니다.',downloadAction()) + panel('블록 정보', '', `<dl class="details-grid">${detail('블록 높이',`<strong class="mono">${num(h.index)}</strong>`)}${detail('블록 해시',hash(b.hash))}${detail('이전 블록 해시',h.index ? `<a class="mono hash-link hash-value" href="${path('block',h.index-1)}">${esc(h.prev_block_hash)}</a>${copy(h.prev_block_hash)}` : '제네시스 · 이전 블록 없음')}${detail('머클 루트',hash(h.merkle_root))}${detail('기록 시각',esc(date(h.timestamp)))}${detail('트랜잭션',`${num(b.transactions.length)}개`)}</dl>`) + navigation + panel('포함된 트랜잭션',`${num(b.transactions.length)}개 공증 기록`,txTable(txs)) + checkpoint;
   }
   async function txPage(id, version) {
     const data = await api(`tx/${encodeURIComponent(id)}`);
@@ -153,8 +249,31 @@
   function networkPage() {
     const s = snapshot, sync = s.sync || {};
     activeDownload = {name:'tomei-network.json',data:s};
-    return heading('네트워크','노드의 현재 상태와 체인 식별 정보를 확인하세요.',downloadAction()) + stats(s) + `<div class="network-grid">${panel('체인 식별 정보','공개 실험 네트워크',`<dl class="details-grid">${detail('체인 ID',hash(s.chain_id))}${detail('제네시스 해시',hash(s.genesis_hash))}${detail('Authority 공개키',hash(s.authority_public_key))}${detail('최신 블록 해시',`<a class="mono hash-link hash-value" href="${path('block',s.height)}">${esc(s.tip_hash)}</a>${copy(s.tip_hash)}`)}${detail('프로토콜 버전',`v${num(s.protocol_version)}`)}</dl>`)}${panel('노드 상태','',`<dl class="details-grid">${detail('노드 역할',esc(s.role))}${detail('블록 생산', '단일 authority')}${detail('복제 방식','서명 검증 후 순차 복제')}${detail('동기화',s.role === 'authority' ? 'Authority · 로컬 블록 생산' : sync.halted ? '중단됨' : sync.last_error ? '재시도 중' : sync.remote_height === s.height ? '최신 상태' : '동기화 중')}${detail('연결된 피어',esc(sync.active_peer || '—'))}${detail('최근 동기화',sync.last_success_ms ? esc(date(sync.last_success_ms)) : '—')}${detail('조회 API',`<a class="hash-link wrap" href="${esc(apiBase)}network/info" target="_blank" rel="noopener noreferrer">${esc(location.origin + apiBase)}network/info ↗</a>`)}</dl>`)}</div><div class="notice"><strong>tomei는 데이터 공증을 위한 실험용 네트워크입니다.</strong><p>블록 생산은 하나의 authority가 담당하며, follower가 서명과 블록 연결을 검증하고 보관합니다. 다중 검증자 합의나 보상 토큰을 제공하지 않습니다.</p></div>`;
+    return heading('네트워크','노드의 현재 상태와 체인 식별 정보를 확인하세요.',downloadAction()) + stats(s) + `<div class="network-grid">${panel('체인 식별 정보','공개 실험 네트워크',`<dl class="details-grid">${detail('체인 ID',hash(s.chain_id))}${detail('제네시스 해시',hash(s.genesis_hash))}${detail('Authority 공개키',hash(s.authority_public_key))}${detail('최신 블록 해시',`<a class="mono hash-link hash-value" href="${path('block',s.height)}">${esc(s.tip_hash)}</a>${copy(s.tip_hash)}`)}${detail('프로토콜 버전',`v${num(s.protocol_version)}`)}</dl>`)}${panel('노드 상태','',`<dl class="details-grid">${detail('노드 역할',esc(s.role))}${detail('블록 생산', '단일 authority')}${detail('복제 방식','서명 검증 후 순차 복제')}${detail('동기화',nodeState(s))}${s.role === 'follower' ? detail('피어 블록 높이', sync.remote_height == null ? '확인 대기' : '#' + num(sync.remote_height)) : ''}${detail('최근 확인한 피어',esc(sync.active_peer || '—'))}${detail('최근 동기화',sync.last_success_ms ? esc(date(sync.last_success_ms)) : '—')}${detail('조회 API',`<a class="hash-link wrap" href="${esc(apiBase)}network/info" target="_blank" rel="noopener noreferrer">${esc(location.origin + apiBase)}network/info ↗</a>`)}</dl>`)}</div><div class="notice"><strong>tomei는 데이터 공증을 위한 실험용 네트워크입니다.</strong><p>블록 생산은 하나의 authority가 담당하며, follower가 서명과 블록 연결을 검증하고 보관합니다. 다중 검증자 합의나 보상 토큰을 제공하지 않습니다.</p></div>`;
   }
+  // A confirmed record stays put as this append-only chain grows. The former tip
+  // is the one detail page whose "next block" link changes on the next commit.
+  function keepPage(type, id, previous) {
+    if (previous.chain_id !== snapshot.chain_id) return false;
+    const sameTip = previous.tip_hash === snapshot.tip_hash;
+    const advanced = snapshot.height > previous.height;
+    if (type === 'home' && sameTip) {
+      const cards = stats(snapshot);
+      if (cards !== stats(previous)) $('.stats-grid').outerHTML = cards;
+      return true;
+    }
+    if (type === 'network') return JSON.stringify(previous) === JSON.stringify(snapshot);
+    if (type === 'tx') return activeDownload?.data.status === 'confirmed' && (sameTip || advanced);
+    if (type === 'block') {
+      if (!activeDownload?.data.checkpoint) {
+        // A follower can receive a signed genesis without changing its block hash.
+        return sameTip && previous.role === snapshot.role && previous.sync?.last_success_ms === snapshot.sync?.last_success_ms;
+      }
+      return sameTip || (advanced && Number(id) < previous.height);
+    }
+    return sameTip;
+  }
+
   async function render(background = false) {
     const version = ++requestVersion;
     const route = (location.hash || '#/').slice(1);
@@ -163,50 +282,115 @@
     try { segments = pathname.split('/').filter(Boolean).map(decodeURIComponent); } catch { segments = ['invalid']; }
     const params = new URLSearchParams(query || '');
     const type = segments[0] || 'home';
-    const labels = {home:'대시보드',blocks:'블록',block:'블록 상세',transactions:'트랜잭션',tx:'트랜잭션 상세',namespaces:'네임스페이스',namespace:'네임스페이스 상세',network:'네트워크'};
-    const nav = {block:'blocks',tx:'transactions',namespace:'namespaces'}[type] || type;
-    $('#breadcrumb').textContent = labels[type] || '페이지';
-    document.title = `${labels[type] || '탐색'} · tomei Explorer`;
-    document.querySelectorAll('[data-nav]').forEach(el=>{const active = el.dataset.nav === nav; el.classList.toggle('active',active); if(active) el.setAttribute('aria-current','page'); else el.removeAttribute('aria-current');});
-    $('.hero').classList.toggle('compact',type !== 'home');
-    if (!background) { $('#view').innerHTML = loading; activeDownload = null; }
+    const previous = displayedPage?.route === route ? displayedPage.status : null;
+    if (!background) {
+      const labels = {home:'대시보드',blocks:'블록',block:'블록 상세',transactions:'트랜잭션',tx:'트랜잭션 상세',namespaces:'네임스페이스',namespace:'네임스페이스 상세',network:'네트워크'};
+      const nav = {block:'blocks',tx:'transactions',namespace:'namespaces'}[type] || type;
+      $('#breadcrumb').textContent = labels[type] || '페이지';
+      document.title = `${labels[type] || '탐색'} · tomei Explorer`;
+      document.querySelectorAll('[data-nav]').forEach(el => {
+        const active = el.dataset.nav === nav;
+        el.classList.toggle('active', active);
+        if (active) el.setAttribute('aria-current', 'page');
+        else el.removeAttribute('aria-current');
+      });
+      $('.hero').classList.toggle('compact', type !== 'home');
+    }
+    if (!previous) {
+      $('#view').innerHTML = loading;
+      displayedPage = null;
+      activeDownload = null;
+    }
     $('#refresh').disabled = true;
+    let status;
     try {
-      await refreshStatus();
+      status = await refreshStatus();
       if (version !== requestVersion) return;
-      let html;
-      if (type === 'home') html = await home();
-      else if (type === 'blocks') html = await blocksPage(params);
-      else if (type === 'transactions') html = await transactionsPage(params);
-      else if (type === 'namespaces') html = await namespacesPage(params);
-      else if (type === 'namespace' && segments[1]) html = await transactionsPage(params,segments[1]);
-      else if (type === 'block' && segments[1] !== undefined) html = await blockPage(segments[1], version);
-      else if (type === 'tx' && segments[1]) html = await txPage(segments[1], version);
-      else if (type === 'network') html = networkPage();
-      else throw new Error('요청한 페이지를 찾을 수 없습니다.');
-      if (version !== requestVersion) return;
-      $('#view').innerHTML = html;
-      document.querySelectorAll('[data-bar-height]').forEach(el => el.style.setProperty('--bar-height', `${Number(el.dataset.barHeight)}%`));
-      lastPage = location.hash;
+      snapshot = status;
+      connection(true);
+      if (!(background && previous && keepPage(type, segments[1], previous))) {
+        let html;
+        if (type === 'home') {
+          if (!previous) $('#view').innerHTML = stats(status) + loading;
+          // Both lists must describe the same tip as the status cards, even if a
+          // new block arrives between the three requests.
+          const before = status.height + 1;
+          const [blocks, txs] = await Promise.all([
+            api(`explorer/api/blocks?limit=6&before=${before}`),
+            api(`explorer/api/transactions?limit=6&cursor=${before}:0`)
+          ]);
+          if (version !== requestVersion) return;
+          html = home(blocks, txs);
+        } else if (type === 'blocks') html = await blocksPage(params);
+        else if (type === 'transactions') html = await transactionsPage(params);
+        else if (type === 'namespaces') html = await namespacesPage(params);
+        else if (type === 'namespace' && segments[1]) html = await transactionsPage(params,segments[1]);
+        else if (type === 'block' && segments[1] !== undefined) html = await blockPage(segments[1], version);
+        else if (type === 'tx' && segments[1]) html = await txPage(segments[1], version);
+        else if (type === 'network') html = networkPage();
+        else throw new Error('요청한 페이지를 찾을 수 없습니다.');
+        if (version !== requestVersion) return;
+        $('#view').innerHTML = html;
+      }
+      updateRelativeTimes();
+      displayedPage = {route, status};
+      $('#updated').textContent = `${new Date().toLocaleTimeString('ko-KR', {hour12:false})} 확인 · 15초마다 갱신`;
+      showNotice(status.sync?.halted || status.sync?.last_error ? '노드 동기화에 문제가 있습니다. 표시된 기록이 최신 상태가 아닐 수 있습니다.' : '');
     } catch (error) {
       if (version !== requestVersion) return;
-      if (!background || lastPage !== location.hash) $('#view').innerHTML = `<div class="error-state">${icon('search')}<h2>${esc(error.message)}</h2><p>블록 높이, 64자리 해시 또는 정확한 네임스페이스를 확인해 주세요.</p><div class="actions"><button class="button" data-retry>다시 시도</button><a class="button secondary" href="#/">대시보드</a></div></div>`;
-    } finally { if (version === requestVersion) $('#refresh').disabled = false; }
+      if (!status) connection(false);
+      if (previous && error.status !== 404 && error.status !== 400) {
+        showNotice(status ? `이전 조회 결과를 표시합니다. ${error.message}` : '노드에 연결할 수 없어 마지막 조회 결과를 표시합니다.');
+      } else {
+        displayedPage = null;
+        activeDownload = null;
+        showNotice('');
+        const summary = type === 'home' && status ? stats(status) : '';
+        const back = type === 'home' ? '' : '<a class="button secondary" href="#/">대시보드</a>';
+        $('#view').innerHTML = summary + `<div class="error-state" role="alert">${icon('search')}<h2>${esc(error.message)}</h2><div class="actions"><button class="button" data-retry>다시 시도</button>${back}</div></div>`;
+      }
+    } finally {
+      if (version === requestVersion) $('#refresh').disabled = false;
+    }
   }
+
   let searching = false;
   $('#search-form').addEventListener('submit',async event=>{
     event.preventDefault();
     const q = $('#search-input').value.trim();
     if (!q || searching) return;
+    const originRoute = location.hash;
     searching = true; const button = $('#search-form button'); button.disabled = true;
     $('#search-message').textContent = '기록을 찾고 있습니다…';
     try {
       const result = await api(`explorer/api/search?q=${encodeURIComponent(q)}`);
+      if (location.hash !== originRoute) return;
       const target = result.type === 'block' ? path('block',result.height) : result.type === 'transaction' ? path('tx',result.id) : path('namespace',result.namespace);
       $('#search-message').textContent = ''; if (location.hash === target) render(); else location.hash = target;
-    } catch(error) { $('#search-message').textContent = error.message; }
+    } catch (error) {
+      if (location.hash === originRoute) $('#search-message').textContent = error.message;
+    }
     finally { searching=false; button.disabled=false; }
   });
+  async function networkExport(data) {
+    const info = await api('network/info');
+    if (info.chain_id !== data.chain_id) throw new Error('연결된 체인이 변경됐습니다. 새로고침해 주세요.');
+    let checkpoint = info.checkpoint;
+    if (info.tip_hash !== data.tip_hash) {
+      // The export belongs to the block displayed when the button was pressed.
+      try {
+        checkpoint = (await api(`network/block/${data.height}`)).checkpoint;
+      } catch (error) {
+        if (data.height !== 0 || error.status !== 404) throw error;
+        checkpoint = null; // A follower may have an unsigned genesis.
+      }
+      if (checkpoint && checkpoint.block_hash !== data.tip_hash) {
+        throw new Error('표시된 블록이 변경됐습니다. 새로고침해 주세요.');
+      }
+    }
+    return {...data, checkpoint};
+  }
+
   let toastTimer;
   function toast(text) { $('#toast').textContent=text; $('#toast').hidden=false; clearTimeout(toastTimer); toastTimer=setTimeout(()=>{$('#toast').hidden=true;},2500); }
   document.addEventListener('click',async event=>{
@@ -214,18 +398,37 @@
     const c = event.target.closest('[data-copy]');
     if (c) { try { await navigator.clipboard.writeText(c.dataset.copy); toast('클립보드에 복사했습니다.'); } catch { toast('복사하지 못했습니다. 텍스트를 선택해 복사해 주세요.'); } }
     if (event.target.closest('[data-retry]')) render();
-    if (event.target.closest('[data-download]') && activeDownload) {
-      const blob = new Blob([JSON.stringify(activeDownload.data,null,2)], {type:'application/json'});
-      const url = URL.createObjectURL(blob), link=document.createElement('a'); link.href=url; link.download=activeDownload.name; link.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+    const download = event.target.closest('[data-download]');
+    if (download && activeDownload) {
+      const {name, data} = activeDownload;
+      download.disabled = true;
+      try {
+        const contents = name === 'tomei-network.json' ? await networkExport(data) : data;
+        const blob = new Blob([JSON.stringify(contents, null, 2)], {type:'application/json'});
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        download.disabled = false;
+      }
     }
   });
   document.addEventListener('keydown',event=>{if(event.key==='/' && !/INPUT|TEXTAREA|SELECT/.test(event.target.tagName) && !event.ctrlKey && !event.metaKey){event.preventDefault();$('#search-input').focus();}});
   $('#refresh').addEventListener('click',()=>render());
-  window.addEventListener('hashchange',()=>{render(); window.scrollTo({top:0,behavior:'instant'});});
-  setInterval(()=>{
-    if (document.hidden || searching || $('#refresh').disabled) return;
-    if (['','#/','#/network'].includes(location.hash)) render(true);
-    else refreshStatus().catch(() => {});
-  },15000);
+  window.addEventListener('hashchange', () => {
+    $('#search-message').textContent = '';
+    render();
+    window.scrollTo({top:0, behavior:'instant'});
+  });
+  function poll() {
+    if (!document.hidden && !searching && !$('#refresh').disabled) render(true);
+  }
+  setInterval(poll, 15000);
+  document.addEventListener('visibilitychange', poll);
   render();
 })();

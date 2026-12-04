@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Bound::{Excluded, Included};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock, RwLockWriteGuard};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 
@@ -22,7 +22,7 @@ const NS_COUNT: &[u8] = b"z:namespaces";
 #[derive(Clone)]
 pub(crate) struct Index {
     tree: sled::Tree,
-    gate: Arc<Mutex<()>>,
+    gate: Arc<RwLock<()>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -54,6 +54,20 @@ struct NamespaceSummary {
     count: u64,
     last_height: u64,
     last_tx_id: String,
+}
+
+#[derive(Serialize)]
+struct Page<T> {
+    items: Vec<T>,
+    total: u64,
+    next_cursor: Option<String>,
+}
+
+impl<T: Serialize> Page<T> {
+    fn json(self) -> Result<String> {
+        serde_json::to_string(&self)
+            .map_err(|e| ChainError::Integrity(format!("cannot encode explorer page: {e}")))
+    }
 }
 
 fn error(status: u16, message: impl ToString) -> (u16, String) {
@@ -102,7 +116,7 @@ impl Index {
     pub(crate) fn open(db: &sled::Db) -> Result<Self> {
         Ok(Self {
             tree: db.open_tree("explorer_v1")?,
-            gate: Arc::new(Mutex::new(())),
+            gate: Arc::new(RwLock::new(())),
         })
     }
 
@@ -233,7 +247,7 @@ impl Index {
         Ok(true)
     }
 
-    fn blocks(&self, params: &HashMap<String, String>, limit: usize) -> Result<Value> {
+    fn blocks(&self, params: &HashMap<String, String>, limit: usize) -> Result<String> {
         let height = self.height()?.unwrap_or(0);
         let before = params
             .get("before")
@@ -262,10 +276,15 @@ impl Index {
         } else {
             None
         };
-        Ok(json!({"items": items, "total": height.saturating_add(1), "next_cursor": next_cursor}))
+        Page {
+            items,
+            total: height.saturating_add(1),
+            next_cursor,
+        }
+        .json()
     }
 
-    fn transactions(&self, params: &HashMap<String, String>, limit: usize) -> Result<Value> {
+    fn transactions(&self, params: &HashMap<String, String>, limit: usize) -> Result<String> {
         let namespace = params.get("namespace").filter(|n| !n.is_empty());
         if namespace.is_some_and(|n| n.len() > crate::MAX_NAMESPACE_BYTES) {
             return Err(invalid("namespace too long"));
@@ -277,30 +296,28 @@ impl Index {
         };
         let upper = append(prefix.clone(), &tx_position(height, position));
         let mut items = Vec::new();
-        let mut positions = Vec::new();
-        for item in self
+        let mut rows = self
             .tree
             .range((Included(prefix.clone()), Excluded(upper)))
-            .rev()
-            .take(limit + 1)
-        {
+            .rev();
+        let mut last_key = None;
+        for item in rows.by_ref().take(limit) {
             let (key, bytes) = item?;
-            if !key.starts_with(&prefix) {
-                break;
-            }
-            let suffix = &key[prefix.len()..];
-            let height = read_u64(&suffix[..8])?;
-            let position = u32::from_be_bytes(
-                suffix[8..]
-                    .try_into()
-                    .map_err(|_| invalid("invalid indexed transaction position"))?,
-            );
-            positions.push(format!("{height}:{position}"));
             items.push(bincode::deserialize::<TransactionSummary>(&bytes)?);
+            last_key = Some(key);
         }
-        let next_cursor = if items.len() > limit {
-            items.truncate(limit);
-            positions.get(limit - 1).cloned()
+        let next_cursor = if items.len() == limit && rows.next().transpose()?.is_some() {
+            let key = last_key.expect("nonempty page has a last key");
+            let suffix = key
+                .get(prefix.len()..)
+                .filter(|s| s.len() == 12)
+                .ok_or_else(|| {
+                    ChainError::Integrity("invalid indexed transaction position".into())
+                })?;
+            let (height, position) = suffix.split_at(8);
+            let height = read_u64(height)?;
+            let position = u32::from_be_bytes(position.try_into().expect("4-byte position"));
+            Some(format!("{height}:{position}"))
         } else {
             None
         };
@@ -313,10 +330,15 @@ impl Index {
                 .map_or(0, |s| s.count),
             None => self.number(TX_COUNT)?,
         };
-        Ok(json!({"items":items, "total": total, "next_cursor":next_cursor}))
+        Page {
+            items,
+            total,
+            next_cursor,
+        }
+        .json()
     }
 
-    fn namespaces(&self, params: &HashMap<String, String>, limit: usize) -> Result<Value> {
+    fn namespaces(&self, params: &HashMap<String, String>, limit: usize) -> Result<String> {
         let lower = match params.get("cursor") {
             Some(name) if name.len() <= crate::MAX_NAMESPACE_BYTES => {
                 Excluded(key(b's', name.as_bytes()))
@@ -339,7 +361,12 @@ impl Index {
         } else {
             None
         };
-        Ok(json!({"items":items,"total":self.number(NS_COUNT)?,"next_cursor":next_cursor}))
+        Page {
+            items,
+            total: self.number(NS_COUNT)?,
+            next_cursor,
+        }
+        .json()
     }
 
     fn search(&self, store: &Store, params: &HashMap<String, String>) -> Result<Option<Value>> {
@@ -428,12 +455,11 @@ pub(crate) async fn route(
     if method != "GET" {
         return error(405, "explorer is read-only");
     }
-    let operation = match path.trim_end_matches('/').rsplit('/').next().unwrap_or("") {
-        name @ ("blocks" | "transactions" | "namespaces" | "search")
-            if path.trim_end_matches('/') == format!("/explorer/api/{name}") =>
-        {
-            name.to_owned()
-        }
+    let operation = match path.trim_end_matches('/') {
+        "/explorer/api/blocks" => "blocks",
+        "/explorer/api/transactions" => "transactions",
+        "/explorer/api/namespaces" => "namespaces",
+        "/explorer/api/search" => "search",
         _ => return error(404, "explorer endpoint not found"),
     };
     let params = match parse_query(query) {
@@ -459,23 +485,44 @@ pub(crate) async fn route(
             }
         }
     }
-    let (state, _) = chain.snapshot().await;
+    let tip = chain.state.lock().await.height;
     let store = chain.store.clone();
     match tokio::task::spawn_blocking(move || -> Result<(u16, String)> {
         let index = &store.explorer;
-        let _gate = index.gate.lock().map_err(|_| ChainError::Integrity("explorer index lock poisoned".into()))?;
-        if !index.catch_up(&store, state.height)? {
-            return Ok((503, json!({"error":"explorer index is catching up; retry shortly","indexing":true,"indexed_height":index.height()?,"chain_height":state.height}).to_string()));
-        }
-        let value = match operation.as_str() {
+        let poisoned = || ChainError::Integrity("explorer index lock poisoned".into());
+        let reader = index.gate.read().map_err(|_| poisoned())?;
+        // Keep each page and its total on the same indexed tip. Only catch-up
+        // needs an exclusive lock; concurrent readers can share a current index.
+        let _reader = if index.height()?.is_some_and(|height| height >= tip) {
+            reader
+        } else {
+            drop(reader);
+            let writer = index.gate.write().map_err(|_| poisoned())?;
+            if !index.catch_up(&store, tip)? {
+                let progress = json!({
+                    "error": "explorer index is catching up; retry shortly",
+                    "indexing": true,
+                    "indexed_height": index.height()?,
+                    "chain_height": tip,
+                });
+                return Ok((503, progress.to_string()));
+            }
+            RwLockWriteGuard::downgrade(writer)
+        };
+        let body = match operation {
             "blocks" => index.blocks(&params, limit)?,
             "transactions" => index.transactions(&params, limit)?,
             "namespaces" => index.namespaces(&params, limit)?,
-            "search" => match index.search(&store, &params)? { Some(value) => value, None => return Ok(error(404, "검색 결과가 없습니다")) },
+            "search" => match index.search(&store, &params)? {
+                Some(value) => value.to_string(),
+                None => return Ok(error(404, "검색 결과가 없습니다")),
+            },
             _ => unreachable!(),
         };
-        Ok((200, value.to_string()))
-    }).await {
+        Ok((200, body))
+    })
+    .await
+    {
         Ok(Ok(response)) => response,
         Ok(Err(ChainError::InvalidTx(message))) => error(400, message),
         Ok(Err(error_value)) => error(500, error_value),
@@ -524,6 +571,29 @@ mod tests {
     async fn get(chain: &Chain, path: &str, query: &str) -> (u16, Value) {
         let (status, body) = route(chain, "GET", path, Some(query)).await;
         (status, serde_json::from_str(&body).unwrap())
+    }
+
+    #[test]
+    fn indexed_block_list_can_run_alongside_another_reader_and_busy_mempool() {
+        let (chain, dir) = crate::tests::test_chain();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let list = || get(&chain, "/explorer/api/blocks", "limit=1");
+        assert_eq!(runtime.block_on(list()).0, 200);
+        let result = {
+            let _reader = chain.store.explorer.gate.read().unwrap();
+            let _pool = chain.mempool.try_lock().unwrap();
+            runtime.block_on(async {
+                tokio::time::timeout(std::time::Duration::from_secs(2), list()).await
+            })
+        };
+        let (code, page) = result.expect("current block list must not wait on either lock");
+        assert_eq!(code, 200);
+        assert_eq!(page["items"][0]["height"], 0);
+        drop(chain);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

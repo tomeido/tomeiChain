@@ -335,6 +335,10 @@ impl Network {
         })
     }
 
+    pub(crate) fn genesis_hash(&self) -> &str {
+        &self.identity.genesis_hash
+    }
+
     pub fn verify(&self, signed: &SignedBlock) -> Result<()> {
         self.verify_block_checkpoint(&signed.block, &signed.checkpoint)
     }
@@ -811,12 +815,23 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(&body).unwrap()["ready"],
             true
         );
+        let (_, status) = crate::route(&chain, "GET", "/status", None, b"").await;
+        let status: serde_json::Value = serde_json::from_str(&status).unwrap();
+        assert_eq!(status["ready"], true);
+        assert_eq!(status["protocol_version"], PROTOCOL_VERSION);
+        assert_eq!(status["genesis_hash"], Block::genesis().unwrap().hash);
 
         chain.network.sync_status.lock().await.last_success_ms = Some(crate::now_millis() - 85_000);
         let (code, body) = crate::route(&chain, "GET", "/ready", None, b"").await;
         assert_eq!(code, 503);
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&body).unwrap()["ready"],
+            false
+        );
+        let (code, status) = crate::route(&chain, "GET", "/status", None, b"").await;
+        assert_eq!(code, 200);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&status).unwrap()["ready"],
             false
         );
         {

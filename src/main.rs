@@ -570,7 +570,6 @@ impl Store {
         // (단일 시퀀서 구조라 커밋 중 동시 쓰기가 없어 사전 read 가 안전하다)
         let mut tx_index: Vec<(Vec<u8>, [u8; 8])> = Vec::with_capacity(block.transactions.len());
         let mut ns_updates: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
-        let mut tag_inserts: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
         {
             let mut ns_infos: HashMap<String, NamespaceInfo> = HashMap::new();
             for tx in &block.transactions {
@@ -591,14 +590,6 @@ impl Store {
                 entry.count += 1;
                 entry.last_tx_id = tx.id.clone();
                 entry.last_height = block.header.index;
-                // 태그 인덱스: 최초 기록만 승자 (first-wins) — 멱등 제출 지원
-                for (k, v) in &tx.tags {
-                    let key = tag_key(k, v).into_bytes();
-                    let taken_in_block = tag_inserts.iter().any(|(kk, _)| kk == &key);
-                    if !taken_in_block && self.state.get(&key)?.is_none() {
-                        tag_inserts.push((key, tx.id.clone().into_bytes()));
-                    }
-                }
             }
             for (ns, info) in &ns_infos {
                 ns_updates.push((format!("ns:{ns}").into_bytes(), bincode::serialize(info)?));
@@ -623,10 +614,14 @@ impl Store {
                 for (key, val) in &ns_updates {
                     state_tx.insert(key.as_slice(), val.as_slice())?;
                 }
-                for (key, val) in &tag_inserts {
-                    state_tx.insert(key.as_slice(), val.as_slice())?;
-                }
                 for tx in &block.transactions {
+                    // 트랜잭션 뷰에는 같은 블록에서 먼저 기록한 태그도 보인다.
+                    for (k, v) in &tx.tags {
+                        let key = tag_key(k, v);
+                        if state_tx.get(key.as_bytes())?.is_none() {
+                            state_tx.insert(key.as_bytes(), tx.id.as_bytes())?;
+                        }
+                    }
                     outbox_tx.remove(tx.id.as_bytes())?;
                 }
                 Ok::<(), sled::transaction::ConflictableTransactionError<()>>(())
@@ -1523,6 +1518,7 @@ async fn route(
             let (state, pending) = chain.snapshot().await;
             let mantis = chain.mantis_head.lock().await.clone();
             let sync = chain.network.sync_status.lock().await.clone();
+            let ready = sync.is_ready(&chain.network.config, state.height, now_millis());
             (
                 200,
                 json_body(&serde_json::json!({
@@ -1534,10 +1530,13 @@ async fn route(
                     "mantis_head": mantis.1,
                     "role": chain.network.config.role,
                     "chain_id": chain.network.chain_id,
+                    "genesis_hash": chain.network.genesis_hash(),
+                    "protocol_version": network::PROTOCOL_VERSION,
                     "authority_public_key": chain.network.authority_public_key,
                     "consensus": "single-authority",
                     "replication": "signed-fast-forward",
                     "sync": sync,
+                    "ready": ready,
                     "mantis_replication": false,
                 })),
             )
@@ -2123,17 +2122,25 @@ mod tests {
             "ns".into(),
             "world".into(),
             None,
-            vec![("story".into(), "s1".into())],
+            vec![("story".into(), "s1".into()), ("story".into(), "s2".into())],
         )
         .unwrap();
-        let block2 = Block::new(2, block.hash.clone(), vec![tx2]).unwrap();
+        let tx3 = Transaction::new(
+            "ns".into(),
+            "again".into(),
+            None,
+            vec![("story".into(), "s2".into())],
+        )
+        .unwrap();
+        let first_s2 = tx2.id.clone();
+        let block2 = Block::new(2, block.hash.clone(), vec![tx2, tx3]).unwrap();
         store
             .commit_block(
                 &block2,
                 &BlockchainState {
                     height: 2,
                     tip_hash: block2.hash.clone(),
-                    total_txs: 2,
+                    total_txs: 3,
                 },
             )
             .unwrap();
@@ -2148,6 +2155,7 @@ mod tests {
         let (restored, resumed2) = store2.init_or_resume().unwrap();
         assert!(resumed2);
         assert_eq!(restored.height, 2);
+        assert_eq!(store2.tag_lookup("story", "s2").unwrap(), Some(first_s2));
         assert!(store2.verify_chain(0, 2).unwrap().ok);
         drop(store2);
         let _ = std::fs::remove_dir_all(&path);
