@@ -238,13 +238,24 @@
       : panel('Authority 체크포인트', '', '<p class="checkpoint-note">피어에서 제네시스 체크포인트를 받으면 서명이 표시됩니다.</p>');
     return '<a class="back-link" href="#/blocks">← 블록 목록</a>' + heading(`블록 #${num(h.index)}`,h.index === 0 ? 'tomei 체인의 시작, 제네시스 블록입니다.' : '확정된 블록의 데이터와 authority 체크포인트입니다.',downloadAction()) + panel('블록 정보', '', `<dl class="details-grid">${detail('블록 높이',`<strong class="mono">${num(h.index)}</strong>`)}${detail('블록 해시',hash(b.hash))}${detail('이전 블록 해시',h.index ? `<a class="mono hash-link hash-value" href="${path('block',h.index-1)}">${esc(h.prev_block_hash)}</a>${copy(h.prev_block_hash)}` : '제네시스 · 이전 블록 없음')}${detail('머클 루트',hash(h.merkle_root))}${detail('기록 시각',esc(date(h.timestamp)))}${detail('트랜잭션',`${num(b.transactions.length)}개`)}</dl>`) + navigation + panel('포함된 트랜잭션',`${num(b.transactions.length)}개 공증 기록`,txTable(txs)) + checkpoint;
   }
+  function displayPayload(raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      // A JSON round trip can round large IDs or discard duplicate keys.
+      // Ignore whitespace outside strings only when comparing with the original.
+      const compact = raw.replace(/"(?:[^"\\]|\\.)*"|\s+/g, token => token.startsWith('"') ? token : '');
+      return JSON.stringify(parsed) === compact ? JSON.stringify(parsed, null, 2) : raw;
+    } catch {
+      return raw;
+    }
+  }
   async function txPage(id, version) {
     const data = await api(`tx/${encodeURIComponent(id)}`);
     if (version === requestVersion) activeDownload = {name:`tomei-tx-${id}.json`,data};
     if (data.status === 'pending') return heading('트랜잭션','블록에 포함되기를 기다리고 있습니다.') + panel('대기 중','',`<dl class="details-grid">${detail('트랜잭션 ID',hash(id))}${detail('상태','멤풀 대기 중')}</dl>`);
     const tx = data.tx;
-    let payload; try { payload = JSON.stringify(JSON.parse(tx.payload),null,2); } catch { payload = tx.payload; }
-    return '<a class="back-link" href="#/transactions">← 트랜잭션 목록</a>' + heading('트랜잭션 상세','체인에 확정된 공증 데이터입니다.',downloadAction()) + panel('트랜잭션 정보','',`<dl class="details-grid">${detail('트랜잭션 ID',hash(tx.id))}${detail('상태','<span class="status-badge">'+icon('check')+' 확정</span>')}${detail('포함 블록',`<a class="mono hash-link" href="${path('block',data.height)}">#${num(data.height)}</a>`)}${detail('네임스페이스',nsLink(tx.namespace))}${detail('제출 시각',esc(date(tx.timestamp)))}${detail('데이터 크기',bytes(new TextEncoder().encode(tx.payload).length))}${detail('애플리케이션 서명',tx.signature ? hash(tx.signature)+'<p class="muted">앱이 제출한 값이며, 코어에서 제출자 서명을 검증하지 않습니다.</p>' : '<span class="muted">제공되지 않음</span>')}</dl>`) + panel('공증 데이터 (Payload)','저장된 문자열을 표시합니다. JSON 데이터는 읽기 쉽게 정렬합니다.',`<div class="payload-toolbar"><button class="button secondary small" data-copy="${esc(tx.payload)}">원문 복사 ${icon('copy')}</button></div><div class="code-panel"><pre>${esc(payload)}</pre></div>`) + panel('태그',`${tx.tags.length}개`,tx.tags.length ? `<div class="table-wrap"><table><thead><tr><th>키</th><th>값</th></tr></thead><tbody>${tx.tags.map(([k,v])=>`<tr><td class="mono">${esc(k)}</td><td class="mono wrap">${esc(v)}</td></tr>`).join('')}</tbody></table></div>` : empty('이 트랜잭션에는 태그가 없습니다.'));
+    const payload = displayPayload(tx.payload);
+    return '<a class="back-link" href="#/transactions">← 트랜잭션 목록</a>' + heading('트랜잭션 상세','체인에 확정된 공증 데이터입니다.',downloadAction()) + panel('트랜잭션 정보','',`<dl class="details-grid">${detail('트랜잭션 ID',hash(tx.id))}${detail('상태','<span class="status-badge">'+icon('check')+' 확정</span>')}${detail('포함 블록',`<a class="mono hash-link" href="${path('block',data.height)}">#${num(data.height)}</a>`)}${detail('네임스페이스',nsLink(tx.namespace))}${detail('제출 시각',esc(date(tx.timestamp)))}${detail('데이터 크기',bytes(new TextEncoder().encode(tx.payload).length))}${detail('애플리케이션 서명',tx.signature ? hash(tx.signature)+'<p class="muted">앱이 제출한 값이며, 코어에서 제출자 서명을 검증하지 않습니다.</p>' : '<span class="muted">제공되지 않음</span>')}</dl>`) + panel('공증 데이터 (Payload)','JSON은 들여쓰기로 정리하고, 값이나 표기가 달라질 때는 원문을 표시합니다.',`<div class="payload-toolbar"><button class="button secondary small" data-copy="${esc(tx.payload)}">원문 복사 ${icon('copy')}</button></div><div class="code-panel"><pre>${esc(payload)}</pre></div>`) + panel('태그',`${tx.tags.length}개`,tx.tags.length ? `<div class="table-wrap"><table><thead><tr><th>키</th><th>값</th></tr></thead><tbody>${tx.tags.map(([k,v])=>`<tr><td class="mono">${esc(k)}</td><td class="mono wrap">${esc(v)}</td></tr>`).join('')}</tbody></table></div>` : empty('이 트랜잭션에는 태그가 없습니다.'));
   }
   function networkPage() {
     const s = snapshot, sync = s.sync || {};

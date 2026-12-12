@@ -70,7 +70,8 @@ def check_browser(node, token):
         expect(page.locator("#refresh")).to_be_enabled()
         assert requests == ["/status"], requests
 
-        payload = "browser transaction"
+        # JSON.parse alone rounds the ID and keeps only the final "tag".
+        payload = '{"id":9007199254740993,"tag":"first","tag":"second"}'
         status, receipt = network.request(node.url, "/tx", {
             "namespace": "browser", "payload": payload,
         }, token)
@@ -92,8 +93,10 @@ def check_browser(node, token):
         expect(block_link.locator("meter")).to_have_attribute("value", str(len(payload.encode())))
         block_link.click()
         expect(page.get_by_role("heading", name=f"블록 #{height}", exact=True)).to_be_visible()
+        page.locator(f'#view a[href="#/tx/{tx_id}"]').click()
+        expect(page.locator(".code-panel pre")).to_have_text(payload)
         browser.close()
-    print("PASS: single idle status request, live block and transaction, chart to block detail", flush=True)
+    print("PASS: idle polling, live activity, block navigation and lossless payload display", flush=True)
 
 
 def run(binary, browser=False):
