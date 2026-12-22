@@ -82,6 +82,8 @@ jobs:
           Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application" -ErrorAction SilentlyContinue
           node tests/windows.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoLogo -NoProfile -NonInteractive -File tests/windows.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
           New-Item -ItemType Directory -Force artifacts
           Copy-Item src-tauri/target/release/tomei-wallet.exe "artifacts/tomei-wallet-$version-windows-x64.exe"
