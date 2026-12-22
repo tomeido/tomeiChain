@@ -19,6 +19,7 @@ export class Session {
   #peer: Peer
   #outgoing: Row[]
   #incoming = new Map<string, Row>()
+  #posting = new Set<Row>()
   next: string | null = null
   skipped = 0
 
@@ -87,7 +88,9 @@ export class Session {
   }
 
   async prepare(draft: Draft, password: string) {
+    const target = this.#peer
     await this.authorize(password)
+    check(target === this.#peer, '네트워크가 바뀌었습니다. 내용을 다시 확인하세요.')
     const chain = this.#state.net.chain
     const submit = this.#vault.sign(chain, draft.to, draft.kind, draft.content)
     const sent: Sent = { chain, submit, id: null }
@@ -95,7 +98,7 @@ export class Session {
     const entries = [row, ...this.#outgoing]
     if (entries.length > HISTORY) {
       const index = entries.findLastIndex(entry => entry.sent!.id !== null)
-      check(index > 0, '미접수 기록을 정리한 후 다시 시도하세요.')
+      check(index > 0, '접수 미확인 요청이 100건입니다. 거래 내역에서 다시 제출하거나 요청을 정리하세요.')
       entries.splice(index, 1)
     }
     await this.#persist({ ...this.#state, sent: entries.map(entry => entry.sent!) })
@@ -107,12 +110,33 @@ export class Session {
     this.#active()
     const item = row.sent
     check(item && item.chain === this.#state.net.chain && this.#outgoing.includes(row) && !row.verified)
-    const id = await this.#peer.submit(item.submit, token)
-    const updated = { ...item, id }
-    const sent = this.#state.sent.map(value => value === item ? updated : value)
-    await this.#persist({ ...this.#state, sent })
-    row.sent = updated
-    row.error = undefined
+    check(!this.#posting.has(row), '이미 제출 중인 요청입니다.')
+    this.#posting.add(row)
+    try {
+      const id = await this.#peer.submit(item.submit, token)
+      const updated = { ...item, id }
+      const sent = this.#state.sent.map(value => value === item ? updated : value)
+      await this.#persist({ ...this.#state, sent })
+      row.sent = updated
+      row.error = undefined
+    } finally {
+      this.#posting.delete(row)
+    }
+  }
+
+  async discard(row: Row) {
+    this.#active()
+    check(row.sent?.id === null && !row.verified && this.#outgoing.includes(row),
+      '거래 ID가 없는 미확인 요청만 지울 수 있습니다.')
+    check(!this.#posting.has(row), '제출이 끝난 후 다시 시도하세요.')
+    this.#posting.add(row)
+    try {
+      const entries = this.#outgoing.filter(entry => entry !== row)
+      await this.#persist({ ...this.#state, sent: entries.map(entry => entry.sent!) })
+      this.#outgoing = entries
+    } finally {
+      this.#posting.delete(row)
+    }
   }
 
   async confirm(row: Row) {

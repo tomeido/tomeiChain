@@ -78,9 +78,9 @@ export class Vault {
     }
     try {
       check(bytes.length > 32)
-      const vault = new Vault(bytes.slice(0, 32), salt, key)
       const json = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(32))
-      return { vault, data: validateState(parse(json), vault.owner) }
+      const data = validateState(parse(json), address(bytes.subarray(0, 32)))
+      return { vault: new Vault(bytes.slice(0, 32), salt, key), data }
     } finally {
       bytes.fill(0)
     }

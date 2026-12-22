@@ -464,6 +464,21 @@ function detail(session: Session, row: Row, poll = false) {
     pending.append(div('waiting', icon('clock'), rowStatus(row)), status)
     if (id) pending.append(fact('거래 ID', copyValue(id, '거래 ID')))
     pending.append(div('actions', id && refresh, retry))
+    if (!id) {
+      const remove = button('이 기기에서 요청 지우기', 'secondary', async () => {
+        remove.disabled = true
+        try {
+          await session.discard(row)
+          if (remove.isConnected) show(session, 'home')
+          if (active === session) toast('기기에 저장된 요청을 지웠습니다.')
+        } catch (error) {
+          status.textContent = explain(error)
+          remove.disabled = false
+        }
+      })
+      pending.append(el('details', 'discard', el('summary', '', '미확인 요청 정리'),
+        hint('노드가 이미 접수했을 수 있습니다. 공개 기록은 그대로 남고 이 기기에서 같은 요청을 재시도할 수 없게 됩니다.'), remove))
+    }
   }
   shell(session, 'home', div('narrow detail', back, heading(title),
     row.verified ? evidence(row.verified.result, row.verified.id, row.verified.receipt.proof, row.verified) : pending,

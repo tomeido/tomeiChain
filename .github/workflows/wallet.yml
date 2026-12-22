@@ -66,6 +66,7 @@ jobs:
           cp src-tauri/target/release/bundle/deb/*.deb "artifacts/tomei-wallet-$version-linux-amd64.deb"
           dpkg-deb -x artifacts/*.deb dist/installed-deb
           export WALLET_BIN="$PWD/dist/installed-deb/usr/bin/tomei-wallet"
+          export WEBKIT_DISABLE_DMABUF_RENDERER=1
           timeout 120s dbus-run-session -- xvfb-run -a -s '-screen 0 1200x960x24' /usr/bin/python3 tests/desktop.py
       - name: Package and run Windows wallet
         if: runner.os == 'Windows'
@@ -73,6 +74,15 @@ jobs:
         run: |
           npm run desktop -- --ci --bundles nsis -- --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setup = (Get-Item src-tauri/target/release/bundle/nsis/*setup.exe).FullName
+          $dir = Join-Path $env:RUNNER_TEMP "wallet-test"
+          $installer = Start-Process -FilePath $setup -ArgumentList "/S", "/D=$dir" -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { throw "Installation failed with code $($installer.ExitCode)" }
+          $env:WALLET_BIN = Join-Path $dir "tomei-wallet.exe"
+          if ((Get-FileHash $env:WALLET_BIN).Hash -ne (Get-FileHash src-tauri/target/release/tomei-wallet.exe).Hash) {
+            throw "The installed executable differs from the standalone build"
+          }
+          Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application" -ErrorAction SilentlyContinue
           node tests/windows.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
@@ -88,7 +98,14 @@ jobs:
           npm run desktop -- --ci --target universal-apple-darwin --bundles app -- --locked
           app="src-tauri/target/universal-apple-darwin/release/bundle/macos/tomei Wallet.app"
           codesign --verify --deep --strict --verbose=2 "$app"
-          lipo -verify_arch x86_64 arm64 "$app/Contents/MacOS/tomei-wallet"
+          bin="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+          lipo "$bin" -archs
+          lipo "$bin" -verify_arch x86_64 arm64
+          "$bin" &
+          pid=$!
+          sleep 5
+          kill -0 "$pid"
+          kill "$pid"
           version=$(node -p "require('./package.json').version")
           mkdir -p artifacts
           ditto -c -k --keepParent "$app" "artifacts/tomei-wallet-$version-macos-universal.zip"

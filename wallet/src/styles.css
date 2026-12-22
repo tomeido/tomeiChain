@@ -232,6 +232,8 @@ details > .field { margin-bottom: 8px; }
 .exports button { padding: 10px 8px; font-size: .875rem; }
 .pending-record { padding-block: 18px; }
 .pending-record .hint { margin: 10px 0; }
+.discard { margin-top: 16px; }
+.discard button { color: var(--red); }
 
 @media (min-width: 721px) and (max-width: 1000px) {
   .address-block { flex-direction: column; align-items: stretch; }
@@ -281,7 +283,7 @@ details > .field { margin-bottom: 8px; }
   .direction { width: 32px; height: 32px; }
   .subline, .subline code { font-size: .75rem; }
   .subline code { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .row time { max-width: 122px; font-size: .6875rem; }
+  .row time { max-width: 136px; }
   .fact { grid-template-columns: 1fr; gap: 4px; padding-block: 11px; }
   .fact-name { font-size: .8125rem; }
   .facts, .pending-record { padding-inline: 14px; }

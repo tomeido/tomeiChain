@@ -16,21 +16,32 @@ await once(port, 'listening')
 const number = port.address().port
 port.close()
 await once(port, 'close')
-const child = spawn(resolve('src-tauri/target/release/tomei-wallet.exe'), [], {
+const child = spawn(resolve(process.env.WALLET_BIN || 'src-tauri/target/release/tomei-wallet.exe'), [], {
+  stdio: 'inherit',
   env: { ...process.env,
+    WEBVIEW2_USER_DATA_FOLDER: resolve(process.env.RUNNER_TEMP, 'wallet-webview-' + randomUUID()),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-address=127.0.0.1 --remote-debugging-port=' + number,
   },
 })
 let browser
+let lastError
 try {
   for (let i = 0; i < 60 && !browser; i++) {
+    if (child.exitCode !== null) throw Error('Wallet exited with code ' + child.exitCode)
     await pause(500)
-    browser = await chromium.connectOverCDP('http://127.0.0.1:' + number, { timeout: 2000 }).catch(() => null)
+    try {
+      const endpoint = await fetch('http://127.0.0.1:' + number + '/json/version', { signal: AbortSignal.timeout(2000) })
+      const { webSocketDebuggerUrl } = await endpoint.json()
+      browser = await chromium.connectOverCDP(webSocketDebuggerUrl, { timeout: 5000 })
+    } catch (error) {
+      lastError = error
+    }
   }
-  assert.ok(browser, 'WebView2 was not reachable')
+  if (!browser) throw Error('WebView2 was not reachable', { cause: lastError })
   const context = browser.contexts()[0]
   const page = context.pages()[0] ?? await context.waitForEvent('page')
   page.setDefaultTimeout(20000)
+  page.on('pageerror', error => console.error(error.message))
   const password = randomUUID()
   await page.fill('#password', password)
   await page.fill('#confirm', password)

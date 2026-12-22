@@ -1,8 +1,10 @@
 """Drive the packaged Linux app with WebKitGTK. Use a temporary profile and node."""
+import inspect
 import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -11,6 +13,7 @@ import urllib.request
 
 from selenium import webdriver
 from selenium.webdriver.webkitgtk.options import Options
+from selenium.webdriver.webkitgtk.service import Service
 from selenium.webdriver.support.ui import WebDriverWait
 
 
@@ -19,7 +22,15 @@ def run(temp, net):
     options = Options()
     options._caps.pop("browserName", None)  # Tauri supplies its own application name.
     options.binary_location = str(Path(os.getenv("WALLET_BIN", "src-tauri/target/release/tomei-wallet")).resolve())
-    driver = webdriver.WebKitGTK(options=options)
+    executable = shutil.which("WebKitWebDriver")
+    if not executable:
+        raise RuntimeError("Install webkit2gtk-driver before testing")
+    # DriverFinder in recent Selenium expects an absolute driver path, even
+    # for WebKitGTK. Debian 12 still uses the older constructor.
+    if "service" in inspect.signature(webdriver.WebKitGTK).parameters:
+        driver = webdriver.WebKitGTK(options=options, service=Service(executable_path=executable))
+    else:
+        driver = webdriver.WebKitGTK(options=options, executable_path=executable)
     try:
         execute = driver.execute_script
 
