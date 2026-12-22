@@ -101,6 +101,7 @@ input, textarea {
   transition: border-color .16s var(--ease);
 }
 textarea { resize: vertical; min-height: 98px; field-sizing: content; max-height: 265px; }
+#recipient, #tx-id, #chain-id { font: .8125rem/1.55 var(--mono); }
 input::placeholder, textarea::placeholder { color: #919bb5; opacity: 1; }
 input:hover, textarea:hover { border-color: #657192; }
 input:focus, textarea:focus { outline-offset: 1px; outline: 1px solid var(--accent); border-color: var(--accent); }

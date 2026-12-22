@@ -7,8 +7,8 @@ const pkg = JSON.parse(await readFile('package.json', 'utf8'))
 const config = JSON.parse(await readFile('src-tauri/tauri.conf.json', 'utf8'))
 if (pkg.version !== manifest.version || pkg.version !== config.version) throw Error('Release version mismatch')
 
-const icons = (dir, ...sizes) => execFileSync(process.execPath,
-  ['node_modules/@tauri-apps/cli/tauri.js', 'icon', 'src/mark.svg', '-o', dir, ...sizes.flatMap(s => ['-p', s])], { stdio: 'pipe' })
+const icons = (source, dir, ...sizes) => execFileSync(process.execPath,
+  ['node_modules/@tauri-apps/cli/tauri.js', 'icon', source, '-o', dir, ...sizes.flatMap(s => ['-p', s])], { stdio: 'pipe' })
 const all = ['@noble/curves', '@noble/hashes', '@scure/base', 'uqr', '@tauri-apps/api']
 const licenses = await Promise.all(all.map(async dep => {
   const file = dep === '@tauri-apps/api' ? 'LICENSE-MIT' : 'LICENSE'
@@ -26,5 +26,10 @@ for (const file of ['index.html', 'mark.svg', 'access.svg']) await cp('src/' + f
 await writeFile('dist/desktop/THIRD_PARTY.txt', licenses.join('\n\n'))
 await cp('dist/desktop', 'dist/chrome', { recursive: true })
 await cp('src/manifest.json', 'dist/chrome/manifest.json')
-icons('dist/chrome/icons', '16', '32', '48', '128')
-icons('src-tauri/icons')
+icons('src/mark.svg', 'dist/chrome/icons', '16', '32', '48')
+// Chrome's 128px store image uses 96px of artwork with 16px of clear space.
+const mark = await readFile('src/mark.svg', 'utf8')
+const padded = mark.replace(/<svg[^>]*>/, '$&<g transform="translate(16 16) scale(.75)">').replace('</svg>', '</g></svg>')
+await writeFile('dist/store-icon.svg', padded)
+icons('dist/store-icon.svg', 'dist/chrome/icons', '128')
+icons('src/mark.svg', 'src-tauri/icons')

@@ -77,11 +77,21 @@ export class Peer {
           headers.set('Authorization', 'Bearer ' + token)
         }
       }
-      const response = await fetch(this.net.url + path, {
+      const send = () => fetch(this.net.url + path, {
         headers, method: tx ? 'POST' : 'GET', body: tx ? JSON.stringify(tx) : undefined,
         redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer',
         cache: 'no-store', signal: request.signal,
       })
+      let response = await send()
+      // A busy node rejects large reads with 503. Keep the same deadline
+      // for all attempts. Retrying a signed POST requires user approval.
+      for (const delay of [180, 540]) {
+        if (tx || response.status !== 503) break
+        await response.body?.cancel().catch(() => {})
+        await new Promise(resolve => setTimeout(resolve, delay))
+        request.signal.throwIfAborted()
+        response = await send()
+      }
       if (!response.ok) {
         void response.body?.cancel().catch(() => {})
         throw new HttpError(response.status)

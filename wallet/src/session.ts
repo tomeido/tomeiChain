@@ -7,6 +7,7 @@ import { HISTORY, Vault, type Sent, type State } from './vault.ts'
 export type Draft = Pick<RecordBody, 'to' | 'kind' | 'content'>
 export type Row = { body: RecordBody, sent?: Sent, verified?: Verified, error?: string }
 type Save = (previous: string | null, text: string) => Promise<void>
+const PARALLEL_READS = 2 // Matches the node's limit on concurrent large responses.
 
 // Keep a signed request before the POST. On a timeout the only retry path
 // reuses its exact payload and idempotency tag, never a second signature.
@@ -169,9 +170,9 @@ export class Session {
       }),
     ]
     let failed = 0
-    for (let i = 0; i < jobs.length; i += 3) {
+    for (let i = 0; i < jobs.length; i += PARALLEL_READS) {
       if (peer !== this.#peer || this.#closed) return
-      const results = await Promise.allSettled(jobs.slice(i, i + 3).map(job => job()))
+      const results = await Promise.allSettled(jobs.slice(i, i + PARALLEL_READS).map(job => job()))
       failed += results.filter(r => r.status === 'rejected').length
     }
     if (peer !== this.#peer || this.#closed) return

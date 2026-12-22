@@ -65,6 +65,31 @@ for (const quorum of [false, true]) {
   })
 }
 
+test('busy nodes get bounded read retries, signed writes need explicit resubmission', {
+  skip: !process.env.TOMEI_BIN,
+}, async t => {
+  const node = await startNode()
+  t.after(() => node.close())
+  const peer = new Peer(node.net)
+  let reads = 0
+  let writes = 0
+  const send = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => {
+    if (init.method === 'POST') {
+      writes++
+      return Promise.resolve(new Response(null, { status: 503 }))
+    }
+    if (url.includes('/explorer/') && ++reads <= 2) return Promise.resolve(new Response(null, { status: 503 }))
+    return send(url, init)
+  })
+  const receiver = address(random(32))
+  assert.deepEqual((await peer.inbox(receiver)).ids, [])
+  assert.equal(reads, 3)
+  const tx = signRecord(random(32), node.net.chain, receiver, 'text', '재시도')
+  await assert.rejects(peer.submit(tx, node.token), HttpError)
+  assert.equal(writes, 1)
+})
+
 test('outbox survives restart, authenticates sender and retries the identical operation', {
   skip: !process.env.TOMEI_BIN,
 }, async t => {

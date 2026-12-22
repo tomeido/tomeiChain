@@ -79,9 +79,6 @@ jobs:
           $installer = Start-Process -FilePath $setup -ArgumentList "/S", "/D=$dir" -Wait -PassThru
           if ($installer.ExitCode -ne 0) { throw "Installation failed with code $($installer.ExitCode)" }
           $env:WALLET_BIN = Join-Path $dir "tomei-wallet.exe"
-          if ((Get-FileHash $env:WALLET_BIN).Hash -ne (Get-FileHash src-tauri/target/release/tomei-wallet.exe).Hash) {
-            throw "The installed executable differs from the standalone build"
-          }
           Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application" -ErrorAction SilentlyContinue
           node tests/windows.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

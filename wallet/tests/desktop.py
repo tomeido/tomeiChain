@@ -1,5 +1,5 @@
 """Drive the packaged Linux app with WebKitGTK. Use a temporary profile and node."""
-import inspect
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -17,20 +17,30 @@ from selenium.webdriver.webkitgtk.service import Service
 from selenium.webdriver.support.ui import WebDriverWait
 
 
-def run(temp, net):
-    password = secrets.token_hex(16)
+@contextmanager
+def webview():
     options = Options()
     options._caps.pop("browserName", None)  # Tauri supplies its own application name.
     options.binary_location = str(Path(os.getenv("WALLET_BIN", "src-tauri/target/release/tomei-wallet")).resolve())
     executable = shutil.which("WebKitWebDriver")
     if not executable:
         raise RuntimeError("Install webkit2gtk-driver before testing")
-    # DriverFinder in recent Selenium expects an absolute driver path, even
-    # for WebKitGTK. Debian 12 still uses the older constructor.
-    if "service" in inspect.signature(webdriver.WebKitGTK).parameters:
-        driver = webdriver.WebKitGTK(options=options, service=Service(executable_path=executable))
-    else:
-        driver = webdriver.WebKitGTK(options=options, executable_path=executable)
+    # Use the W3C service directly. Ubuntu 24.04's WebKitGTK wrapper passes
+    # an obsolete desired_capabilities argument to Selenium's Remote driver.
+    service = Service(executable_path=executable)
+    service.start()
+    try:
+        driver = webdriver.Remote(command_executor=service.service_url, options=options)
+        try:
+            yield driver
+        finally:
+            driver.quit()
+    finally:
+        service.stop()
+
+
+def run(temp, net, driver):
+    password = secrets.token_hex(16)
     try:
         execute = driver.execute_script
 
@@ -84,8 +94,6 @@ def run(temp, net):
     except Exception:
         print(execute("return Array.from(document.querySelectorAll('h1,.error,.pending-record .hint')).map(n=>n.textContent)"))
         raise
-    finally:
-        driver.quit()
 
 
 if __name__ == "__main__":
@@ -113,7 +121,8 @@ if __name__ == "__main__":
                     time.sleep(0.1)
             else:
                 raise RuntimeError("Wallet test node did not start")
-            run(root, {"url": url, "chain_id": chain_id, "token": token})
+            with webview() as driver:
+                run(root, {"url": url, "chain_id": chain_id, "token": token}, driver)
         finally:
             process.terminate()
             process.wait(timeout=10)
