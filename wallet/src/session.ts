@@ -1,0 +1,167 @@
+import type { Network } from './chain.ts'
+import { check, UserError } from './data.ts'
+import { Peer } from './peer.ts'
+import { readRecord, type RecordBody, type Verified } from './record.ts'
+import { HISTORY, Vault, type Sent, type State } from './vault.ts'
+
+export type Draft = Pick<RecordBody, 'to' | 'kind' | 'content'>
+export type Row = { body: RecordBody, sent?: Sent, verified?: Verified, error?: string }
+type Save = (previous: string | null, text: string) => Promise<void>
+
+// Keep a signed request before the POST. On a timeout the only retry path
+// reuses its exact payload and idempotency tag, never a second signature.
+export class Session {
+  #vault: Vault
+  #state: State
+  #sealed: string
+  #save: Save
+  #closed = false
+  #peer: Peer
+  #outgoing: Row[]
+  #incoming = new Map<string, Row>()
+  next: string | null = null
+  skipped = 0
+
+  constructor(vault: Vault, data: State, sealed: string, save: Save) {
+    this.#vault = vault
+    this.#state = data
+    this.#sealed = sealed
+    this.#save = save
+    this.#peer = new Peer(data.net)
+    this.#outgoing = data.sent.map(sent => ({ sent, body: readRecord(sent.submit, sent.chain).body }))
+  }
+
+  get owner() { return this.#vault.owner }
+  get peer() { return this.#peer }
+  get backup() { return this.#sealed }
+  get rows() {
+    const sent = this.#outgoing.filter(row => row.body.chain === this.#state.net.chain)
+    const ownIds = new Set(sent.map(row => row.sent!.id))
+    const other = [...this.#incoming.values()].filter(row => !ownIds.has(row.verified!.id))
+    return [...sent, ...other].sort((a, b) => (b.verified?.result.timestamp ?? b.body.created)
+      - (a.verified?.result.timestamp ?? a.body.created))
+  }
+
+  #active() { check(!this.#closed, '지갑을 다시 열어 주세요.') }
+
+  async #persist(state: State, vault = this.#vault) {
+    this.#active()
+    const previous = this.#sealed
+    const text = await vault.seal(state)
+    this.#active()
+    await this.#save(previous, text)
+    this.#active()
+    this.#sealed = text
+    this.#state = state
+  }
+
+  async authorize(password: string) {
+    const { vault } = await Vault.open(this.#sealed, password)
+    vault.lock()
+    this.#active()
+  }
+
+  async changePassword(password: string, next: string) {
+    await this.authorize(password)
+    const vault = await this.#vault.rekey(next)
+    try {
+      await this.#persist(this.#state, vault)
+    } catch (error) {
+      vault.lock()
+      throw error
+    }
+    this.#vault.lock()
+    this.#vault = vault
+  }
+
+  async switchNetwork(net: Network) {
+    const peer = new Peer(net)
+    const tip = await peer.tip()
+    await this.#persist({ ...this.#state, net: peer.net })
+    this.#peer.close()
+    this.#peer = peer
+    this.#incoming.clear()
+    this.next = null
+    this.skipped = 0
+    return tip
+  }
+
+  async prepare(draft: Draft, password: string) {
+    await this.authorize(password)
+    const chain = this.#state.net.chain
+    const submit = this.#vault.sign(chain, draft.to, draft.kind, draft.content)
+    const sent: Sent = { chain, submit, id: null }
+    const row: Row = { sent, body: readRecord(submit, chain).body }
+    const entries = [row, ...this.#outgoing]
+    if (entries.length > HISTORY) {
+      const index = entries.findLastIndex(entry => entry.sent!.id !== null)
+      check(index > 0, '미접수 기록을 정리한 후 다시 시도하세요.')
+      entries.splice(index, 1)
+    }
+    await this.#persist({ ...this.#state, sent: entries.map(entry => entry.sent!) })
+    this.#outgoing = entries
+    return row
+  }
+
+  async broadcast(row: Row, token: string) {
+    this.#active()
+    const item = row.sent
+    check(item && item.chain === this.#state.net.chain && this.#outgoing.includes(row) && !row.verified)
+    const id = await this.#peer.submit(item.submit, token)
+    const updated = { ...item, id }
+    const sent = this.#state.sent.map(value => value === item ? updated : value)
+    await this.#persist({ ...this.#state, sent })
+    row.sent = updated
+    row.error = undefined
+  }
+
+  async confirm(row: Row) {
+    const item = row.sent
+    check(item?.id && item.chain === this.#state.net.chain)
+    try {
+      const result = await this.#peer.record(item.id)
+      if (!result) return false
+      check(result.submit.payload === item.submit.payload, '노드에서 다른 기록의 거래 ID를 반환했습니다.')
+      row.verified = result
+      row.error = undefined
+      return true
+    } catch (error) {
+      row.error = error instanceof UserError ? error.message : '검증에 실패했습니다.'
+      throw error
+    }
+  }
+
+  async sync(more = false) {
+    const peer = this.#peer
+    const tip = await peer.tip()
+    const page = await peer.inbox(this.owner, more ? this.next ?? undefined : undefined)
+    const sent = more ? [] : this.rows.filter(row => row.sent?.id && !row.verified).slice(0, 10)
+    const jobs = [
+      ...sent.map(row => () => this.confirm(row)),
+      ...page.ids.filter(id => !this.#incoming.has(id)).map(id => async () => {
+        const verified = await peer.record(id)
+        check(verified && verified.body.to === this.owner)
+        if (peer === this.#peer && !this.#closed) this.#incoming.set(id, { body: verified.body, verified })
+      }),
+    ]
+    let failed = 0
+    for (let i = 0; i < jobs.length; i += 3) {
+      if (peer !== this.#peer || this.#closed) return
+      const results = await Promise.allSettled(jobs.slice(i, i + 3).map(job => job()))
+      failed += results.filter(r => r.status === 'rejected').length
+    }
+    if (peer !== this.#peer || this.#closed) return
+    this.next = page.next
+    this.skipped = failed
+    return tip
+  }
+
+  lock() {
+    this.#closed = true
+    this.#peer.close()
+    this.#vault.lock()
+    this.#outgoing = []
+    this.#state = { ...this.#state, sent: [] }
+    this.#incoming.clear()
+  }
+}

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+artifacts/
+src-tauri/target/
+src-tauri/gen/
+tests/output/
+*.wallet.json
+*.receipt.json
+src-tauri/icons/

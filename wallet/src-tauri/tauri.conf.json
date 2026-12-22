@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "tomei Wallet",
+  "version": "0.1.0",
+  "identifier": "com.github.tomeido.tomeiwallet",
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist/desktop"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "tomei Wallet",
+        "width": 1020,
+        "height": 740,
+        "minWidth": 380,
+        "minHeight": 510,
+        "center": true,
+        "backgroundColor": "#0c101b",
+        "dragDropEnabled": false,
+        "useHttpsScheme": true
+      }
+    ],
+    "security": {
+      "capabilities": [],
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "nsis", "app"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "category": "Utility",
+    "publisher": "tomeido",
+    "macOS": {"minimumSystemVersion": "13.0"}
+  }
+}

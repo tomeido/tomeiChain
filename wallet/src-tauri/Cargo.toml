@@ -1,0 +1,26 @@
+[package]
+name = "tomei-wallet"
+version = "0.1.0"
+description = "Light client for signed tomeiChain records"
+license = "MIT"
+authors = ["tomeido"]
+edition = "2021"
+rust-version = "1.94"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tempfile = "3"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+codegen-units = 1
+strip = true
+opt-level = "s"
+lto = "thin"
