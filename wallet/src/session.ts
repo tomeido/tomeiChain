@@ -7,6 +7,7 @@ import { HISTORY, Vault, type Sent, type State } from './vault.ts'
 export type Draft = Pick<RecordBody, 'to' | 'kind' | 'content'>
 export type Row = { body: RecordBody, sent?: Sent, verified?: Verified, error?: string }
 type Save = (previous: string | null, text: string) => Promise<void>
+type Load = () => Promise<string | null>
 const PARALLEL_READS = 2 // Matches the node's limit on concurrent large responses.
 
 // Keep a signed request before the POST. On a timeout the only retry path
@@ -16,6 +17,8 @@ export class Session {
   #state: State
   #sealed: string
   #save: Save
+  #load: Load
+  #writing = false
   #closed = false
   #peer: Peer
   #outgoing: Row[]
@@ -24,11 +27,12 @@ export class Session {
   next: string | null = null
   skipped = 0
 
-  constructor(vault: Vault, data: State, sealed: string, save: Save) {
+  constructor(vault: Vault, data: State, sealed: string, save: Save, load: Load) {
     this.#vault = vault
     this.#state = data
     this.#sealed = sealed
     this.#save = save
+    this.#load = load
     this.#peer = new Peer(data.net)
     this.#outgoing = data.sent.map(sent => ({ sent, body: readRecord(sent.submit, sent.chain).body }))
   }
@@ -46,21 +50,54 @@ export class Session {
 
   #active() { check(!this.#closed, '지갑을 다시 열어 주세요.') }
 
+  // A different window can rotate the password or update the outbox. Do not
+  // authorize a retry, or export an old backup, with a stale in-memory copy.
+  async assertCurrent() {
+    this.#active()
+    const expected = this.#sealed
+    const stored = await this.#load()
+    this.#active()
+    check(!this.#writing && expected === this.#sealed && stored === expected,
+      '다른 창에서 지갑이 변경되었습니다. 잠근 뒤 다시 열어 주세요.')
+  }
+
+  async checkBackup(text: string, password: string) {
+    this.#active()
+    const { vault, data } = await Vault.open(text, password)
+    try {
+      this.#active()
+      check(vault.owner === this.owner, '다른 지갑의 백업입니다. 현재 지갑 주소와 일치하지 않습니다.')
+      await this.assertCurrent()
+      return { exact: text === this.#sealed, count: data.sent.length }
+    } finally {
+      vault.lock()
+    }
+  }
+
   async #persist(state: State, vault = this.#vault) {
     this.#active()
+    check(!this.#writing, '지갑을 저장하고 있습니다. 잠시 후 다시 시도하세요.')
+    this.#writing = true
     const previous = this.#sealed
-    const text = await vault.seal(state)
-    this.#active()
-    await this.#save(previous, text)
-    this.#active()
-    this.#sealed = text
-    this.#state = state
+    try {
+      const text = await vault.seal(state)
+      this.#active()
+      await this.#save(previous, text)
+      this.#active()
+      this.#sealed = text
+      this.#state = state
+    } finally {
+      this.#writing = false
+    }
   }
 
   async authorize(password: string) {
-    const { vault } = await Vault.open(this.#sealed, password)
-    vault.lock()
     this.#active()
+    const approved = this.#sealed
+    const { vault } = await Vault.open(approved, password)
+    vault.lock()
+    check(approved === this.#sealed, '지갑이 변경되었습니다. 내용을 다시 확인하세요.')
+    await this.assertCurrent()
   }
 
   async changePassword(password: string, next: string) {
@@ -76,21 +113,34 @@ export class Session {
     this.#vault = vault
   }
 
-  async switchNetwork(net: Network) {
+  async switchNetwork(net: Network, signal?: AbortSignal) {
+    this.#active()
     const peer = new Peer(net)
-    const tip = await peer.tip()
-    await this.#persist({ ...this.#state, net: peer.net })
-    this.#peer.close()
-    this.#peer = peer
-    this.#incoming.clear()
-    this.next = null
-    this.skipped = 0
-    return tip
+    const stop = () => peer.close()
+    signal?.throwIfAborted()
+    signal?.addEventListener('abort', stop, { once: true })
+    try {
+      const tip = await peer.tip()
+      signal?.throwIfAborted()
+      await this.#persist({ ...this.#state, net: peer.net })
+      this.#peer.close()
+      this.#peer = peer
+      this.#incoming.clear()
+      this.next = null
+      this.skipped = 0
+      return tip
+    } catch (error) {
+      peer.close()
+      throw error
+    } finally {
+      signal?.removeEventListener('abort', stop)
+    }
   }
 
-  async prepare(draft: Draft, password: string) {
+  async prepare(draft: Draft, password: string, signal?: AbortSignal) {
     const target = this.#peer
     await this.authorize(password)
+    signal?.throwIfAborted()
     check(target === this.#peer, '네트워크가 바뀌었습니다. 내용을 다시 확인하세요.')
     const chain = this.#state.net.chain
     const submit = this.#vault.sign(chain, draft.to, draft.kind, draft.content)
@@ -114,7 +164,13 @@ export class Session {
     check(!this.#posting.has(row), '이미 제출 중인 요청입니다.')
     this.#posting.add(row)
     try {
-      const id = await this.#peer.submit(item.submit, token)
+      const peer = this.#peer
+      await this.assertCurrent()
+      check(peer === this.#peer && !row.verified, '기록 상태가 바뀌었습니다. 다시 확인하세요.')
+      const id = await peer.submit(item.submit, token, async () => {
+        await this.assertCurrent()
+        check(peer === this.#peer && !row.verified, '기록 상태가 바뀌었습니다. 다시 확인하세요.')
+      })
       const updated = { ...item, id }
       const sent = this.#state.sent.map(value => value === item ? updated : value)
       await this.#persist({ ...this.#state, sent })
@@ -185,6 +241,7 @@ export class Session {
     this.#closed = true
     this.#peer.close()
     this.#vault.lock()
+    this.#sealed = ''
     this.#outgoing = []
     this.#state = { ...this.#state, sent: [] }
     this.#incoming.clear()

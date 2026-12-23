@@ -6,6 +6,58 @@ import { hex, random } from '../src/data.ts'
 import { network } from '../src/peer.ts'
 import { address, addressKey, fileHash, readRecord, signRecord } from '../src/record.ts'
 import { Vault } from '../src/vault.ts'
+import { Session } from '../src/session.ts'
+
+test('backup checks are local, detect other owners and distinguish a previous password', async () => {
+  const password = randomUUID()
+  const { vault, data } = await Vault.create(password)
+  const first = await vault.seal(data)
+  let current = first
+  let saves = 0
+  const session = new Session(vault, data, first, async (previous, text) => {
+    assert.equal(previous, current)
+    current = text
+    saves++
+  }, async () => current)
+  assert.deepEqual(await session.checkBackup(first, password), { exact: true, count: 0 })
+  await assert.rejects(session.checkBackup(first, randomUUID()), /비밀번호/)
+  await assert.rejects(session.checkBackup(first.slice(0, -5), password))
+  const other = await Vault.create(password)
+  await assert.rejects(session.checkBackup(await other.vault.seal(other.data), password), /다른 지갑/)
+  other.vault.lock()
+  assert.equal(saves, 0)
+  const next = randomUUID()
+  await session.changePassword(password, next)
+  assert.deepEqual(await session.checkBackup(first, password), { exact: false, count: 0 })
+  assert.deepEqual(await session.checkBackup(current, next), { exact: true, count: 0 })
+  assert.equal(saves, 1)
+  session.lock()
+  await assert.rejects(session.checkBackup(current, next))
+})
+
+test('stale windows and cancelled reviews can neither sign nor replay a stored request', async t => {
+  const password = randomUUID()
+  const { vault, data } = await Vault.create(password)
+  let current = await vault.seal(data)
+  const session = new Session(vault, data, current, async (_previous, next) => { current = next }, async () => current)
+  const draft = { to: vault.owner, kind: 'text', content: '테스트 기록' } as const
+  const control = new AbortController()
+  const cancelled = session.prepare(draft, password, control.signal)
+  control.abort()
+  await assert.rejects(cancelled, { name: 'AbortError' })
+  assert.equal(session.rows.length, 0)
+  const row = await session.prepare(draft, password)
+  assert.deepEqual(await session.checkBackup(current, password), { exact: true, count: 1 })
+  const submit = t.mock.method(session.peer, 'submit', () => { throw Error('Unexpected write') })
+  current = 'updated-elsewhere'
+  await assert.rejects(session.assertCurrent(), /다른 창/)
+  await assert.rejects(session.prepare(draft, password), /다른 창/)
+  await assert.rejects(session.broadcast(row, ''), /다른 창/)
+  assert.equal(submit.mock.callCount(), 0)
+  assert.equal(session.rows.length, 1)
+  assert.equal(current, 'updated-elsewhere')
+  session.lock()
+})
 
 test('checksummed addresses and signed Korean messages bind author, chain, content, tags and recipient', () => {
   const seed = random(32)

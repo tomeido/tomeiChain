@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "tomei Wallet",
   "description": "tomeiChain 공증 기록을 보내고 서명과 블록 포함 증명을 확인하는 경량 지갑입니다. 비트코인 송금을 지원하지 않습니다.",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "minimum_chrome_version": "120",
   "action": {
     "default_title": "tomei Wallet 열기",

@@ -1,6 +1,6 @@
 {
   "name": "tomei-wallet",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Light client for signed tomeiChain records",
   "private": true,
   "license": "MIT",

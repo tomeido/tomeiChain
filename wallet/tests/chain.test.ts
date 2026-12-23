@@ -86,6 +86,8 @@ test('busy nodes get bounded read retries, signed writes need explicit resubmiss
   assert.deepEqual((await peer.inbox(receiver)).ids, [])
   assert.equal(reads, 3)
   const tx = signRecord(random(32), node.net.chain, receiver, 'text', '재시도')
+  await assert.rejects(peer.submit(tx, node.token, async () => { throw Error('Stale session') }), /Stale session/)
+  assert.equal(writes, 0)
   await assert.rejects(peer.submit(tx, node.token), HttpError)
   assert.equal(writes, 1)
 })
@@ -103,7 +105,7 @@ test('outbox survives restart, authenticates sender and retries the identical op
     assert.equal(previous, current)
     current = text
   }
-  const sender = new Session(vault, data, current, save)
+  const sender = new Session(vault, data, current, save, async () => current)
   const draft = { to: address(random(32)), kind: 'text', content: '재시도' } as const
   await assert.rejects(sender.prepare(draft, randomUUID()))
   assert.equal(sender.rows.length, 0)
@@ -118,7 +120,7 @@ test('outbox survives restart, authenticates sender and retries the identical op
   await assert.rejects(sender.broadcast(unused, node.token))
   sender.lock()
   const restored = await Vault.open(current, password)
-  const session = new Session(restored.vault, restored.data, current, save)
+  const session = new Session(restored.vault, restored.data, current, save, async () => current)
   assert.equal(session.rows.length, 1)
   const row = session.rows[0]!
   assert.deepEqual(row.sent, item.sent)

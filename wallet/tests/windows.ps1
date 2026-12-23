@@ -10,7 +10,8 @@ $vault = Join-Path $env:LOCALAPPDATA 'com.github.tomeido.tomeiwallet\wallet.json
 if (Test-Path -LiteralPath $vault) { throw 'The test needs a clean wallet directory.' }
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
 $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP ('wallet-' + [guid]::NewGuid())
-$app = Start-Process -FilePath $env:WALLET_BIN -PassThru
+$initial = if ($env:WALLET_PREVIEW_BIN) { $env:WALLET_PREVIEW_BIN } else { $env:WALLET_BIN }
+$app = Start-Process -FilePath $initial -PassThru
 
 function Get-WalletElements {
     $app.Refresh()
@@ -63,6 +64,20 @@ try {
     $data = Get-Content -LiteralPath $vault -Raw
     if (($data | ConvertFrom-Json).format -ne 'tomei.wallet.v1' -or $data.Contains($owner) -or $data.Contains($secret)) {
         throw 'Expected encrypted local wallet file'
+    }
+    if ($env:WALLET_PREVIEW_BIN) {
+        $before = (Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash
+        $null = $app.CloseMainWindow()
+        if (-not $app.WaitForExit(10000)) { throw 'Preview did not exit' }
+        $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP ('wallet-' + [guid]::NewGuid())
+        $app = Start-Process -FilePath $env:WALLET_BIN -PassThru
+        Set-WalletPassword 0 $secret
+        Invoke-WalletButton '잠금 해제'
+        $upgraded = (Find-WalletElement 'Text' '^tomei1[a-z0-9]{58}$').Current.Name
+        if ($owner -ne $upgraded -or $before -ne (Get-FileHash -LiteralPath $vault -Algorithm SHA256).Hash) {
+            throw 'Preview wallet changed on upgrade'
+        }
+        Write-Host 'PASS: Windows preview to installed app, unchanged vault and address'
     }
     Invoke-WalletButton '지갑 잠금'
     Set-WalletPassword 0 $secret

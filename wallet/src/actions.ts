@@ -68,10 +68,12 @@ export function copy(text: string, title = '주소 복사', full = false) {
 
 export const copyValue = (value: string, label: string) => div('copy-value', code(value), copy(value, label + ' 복사'))
 
-export function download(name: string, text: string, title: string, primary = false) {
+export function download(name: string, source: string | (() => Promise<string>), title: string, primary = false) {
   const btn = button(title, primary ? 'primary' : 'secondary', async () => {
     btn.disabled = true
     try {
+      const text = typeof source === 'string' ? source : await source()
+      if (!btn.isConnected) return
       if (await saveCopy(name, text)) toast('저장한 파일을 확인하세요.')
     } catch (err) {
       toast(explain(err))

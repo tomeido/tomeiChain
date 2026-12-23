@@ -64,7 +64,7 @@ export class Vault {
     check(text.length <= MAX_VAULT, '백업 파일은 최대 4 MiB입니다.')
     const fields = object(parse(text))
     check(fields.format === FORMAT && fields.iterations === ITERATIONS &&
-      typeof fields.ciphertext === 'string' && Object.keys(fields).length === 5,
+      typeof fields.ciphertext === 'string' && fields.ciphertext.length > 64 && Object.keys(fields).length === 5,
       '지원하는 tomei Wallet 백업 파일을 선택하세요.')
     const salt = unhex(hash(fields.salt, 16))
     const iv = unhex(hash(fields.iv, 12))

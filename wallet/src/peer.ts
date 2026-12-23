@@ -111,11 +111,13 @@ export class Peer {
     return verifyTip(await this.#request('/network/info', 16384), this.net.chain)
   }
 
-  async submit(tx: Submit, token: string) {
+  async submit(tx: Submit, token: string, beforePost?: () => Promise<void>) {
     const tip = await this.tip()
     check(tip.role !== 'follower', '읽기 전용 노드입니다. 설정에서 쓰기 가능한 노드를 선택하세요.')
+    if (beforePost) await beforePost()
     const reply = await this.#request('/tx', 4096, tx, token)
-    check(['pending', 'queued', 'confirmed'].includes(String(reply.status)), '노드 접수 상태를 확인하지 못했습니다.')
+    check(typeof reply.status === 'string' && ['pending', 'queued', 'confirmed'].includes(reply.status),
+      '노드 접수 상태를 확인하지 못했습니다.')
     return hash(reply.id)
   }
 

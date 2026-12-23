@@ -56,6 +56,23 @@ jobs:
           node_modules/.bin/playwright install --with-deps chromium --no-shell
           unzip -q artifacts/*-chrome.zip -d dist/installed
           WALLET_EXTENSION="$PWD/dist/installed" npm run test:browser
+      - name: Test upgrades from the pinned 0.1.0 packages
+        if: runner.os == 'Linux' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/wallet/'))
+        run: |
+          preview="$RUNNER_TEMP/preview"
+          mkdir "$preview"
+          (
+            cd "$preview"
+            base=https://github.com/tomeido/tomeiChain/releases/download/wallet-v0.1.0/tomei-wallet-0.1.0
+            curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$base-chrome.zip" -o preview.zip
+            curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$base-linux-amd64.deb" -o preview.deb
+            echo '940c263a0a01d8320cd355d62cd20206b3a8304f461da296a5d571f36ece0587  preview.zip' | sha256sum -c -
+            echo '3128c43f27faeda7e15e44d51c53b09199cac24efe09a446f3f31210184eac68  preview.deb' | sha256sum -c -
+            unzip -q preview.zip -d chrome
+            dpkg-deb -x preview.deb linux
+          )
+          WALLET_PREVIEW="$preview/chrome" WALLET_EXTENSION="$PWD/dist/installed" node tests/upgrade.mjs
+          echo "WALLET_PREVIEW_BIN=$preview/linux/usr/bin/tomei-wallet" >> "$GITHUB_ENV"
       - name: Package and run Linux wallet
         if: runner.os == 'Linux'
         run: |
@@ -67,7 +84,19 @@ jobs:
           dpkg-deb -x artifacts/*.deb dist/installed-deb
           export WALLET_BIN="$PWD/dist/installed-deb/usr/bin/tomei-wallet"
           export WEBKIT_DISABLE_DMABUF_RENDERER=1
-          timeout 120s dbus-run-session -- xvfb-run -a -s '-screen 0 1200x960x24' /usr/bin/python3 tests/desktop.py
+          timeout 180s dbus-run-session -- xvfb-run -a -s '-screen 0 1200x960x24' /usr/bin/python3 tests/desktop.py
+      - name: Verify the pinned 0.1.0 Windows package for the upgrade test
+        if: runner.os == 'Windows' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/wallet/'))
+        shell: pwsh
+        run: |
+          $preview = Join-Path $env:RUNNER_TEMP "tomei-wallet-0.1.0-windows-x64.exe"
+          $url = "https://github.com/tomeido/tomeiChain/releases/download/wallet-v0.1.0/tomei-wallet-0.1.0-windows-x64.exe"
+          curl.exe -fsSL --proto '=https' --proto-redir '=https' --retry 3 $url -o $preview
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash -LiteralPath $preview -Algorithm SHA256).Hash -ne 'ec3dd140189c9f48821aa9947b3eeaf22130786bde967e7b115ca0f1262837c3') {
+            throw 'Unexpected Windows preview digest'
+          }
+          "WALLET_PREVIEW_BIN=$preview" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Package and run Windows wallet
         if: runner.os == 'Windows'
         shell: pwsh
@@ -95,7 +124,14 @@ jobs:
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           npm run desktop -- --ci --target universal-apple-darwin --bundles app -- --locked
-          app="src-tauri/target/universal-apple-darwin/release/bundle/macos/tomei Wallet.app"
+          version=$(node -p "require('./package.json').version")
+          mkdir -p artifacts
+          archive="artifacts/tomei-wallet-$version-macos-universal.zip"
+          ditto -c -k --keepParent "src-tauri/target/universal-apple-darwin/release/bundle/macos/tomei Wallet.app" "$archive"
+          ditto -x -k "$archive" "$RUNNER_TEMP/unpacked"
+          app="$RUNNER_TEMP/unpacked/tomei Wallet.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = com.github.tomeido.tomeiwallet
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
           codesign --verify --deep --strict --verbose=2 "$app"
           bin="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
           lipo "$bin" -archs
@@ -105,12 +141,68 @@ jobs:
           sleep 5
           kill -0 "$pid"
           kill "$pid"
-          version=$(node -p "require('./package.json').version")
-          mkdir -p artifacts
-          ditto -c -k --keepParent "$app" "artifacts/tomei-wallet-$version-macos-universal.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: wallet-${{ runner.os }}
           path: wallet/artifacts/
+          if-no-files-found: error
+          retention-days: 14
+
+  # The build/test jobs never receive OIDC or attestation write permissions.
+  # A maintainer explicitly runs the workflow on a wallet tag after review.
+  provenance:
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && startsWith(github.ref_name, 'wallet-v')
+    needs: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: wallet-*
+          path: wallet/release
+          merge-multiple: true
+      - name: Require exactly five packages matching the tag
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^wallet-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          cd release
+          prefix="tomei-wallet-${GITHUB_REF_NAME#wallet-v}"
+          test "$(find . -mindepth 1 | wc -l)" = 5
+          for suffix in chrome.zip linux-amd64.deb macos-universal.zip windows-x64-setup.exe windows-x64.exe; do
+            file="$prefix-$suffix"
+            test -f "$file" && test ! -L "$file" && test -s "$file" || exit 1
+            sha256sum "$file" >> SHA256SUMS
+          done
+      - name: Attest the verified packages and checksum list
+        id: sign
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: 'wallet/release/*'
+          create-storage-record: false
+      - name: Verify repository, workflow, tag and commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.sign.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum -c SHA256SUMS
+          for file in *; do
+            gh attestation verify "$file" --bundle "$BUNDLE" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/wallet.yml" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          done
+          cp "$BUNDLE" "tomei-wallet-${GITHUB_REF_NAME#wallet-v}.sigstore.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: wallet-provenance
+          path: |
+            wallet/release/SHA256SUMS
+            wallet/release/*.sigstore.json
           if-no-files-found: error
           retention-days: 14

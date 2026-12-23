@@ -26,6 +26,12 @@ let synced = false
 let filter: 'all' | 'sent' | 'received' = 'all'
 let cancel = new AbortController()
 const IDLE = 5 * 60 * 1000
+// Only a lock notification crosses windows. A closed popup must never end
+// an active session in another tab. Never put wallet data on this channel.
+const locks = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tomei.wallet.v1.lock') : null
+if (locks) locks.onmessage = event => {
+  if (event.data === 'lock' && !root.querySelector('.offline-check')) closeWallet()
+}
 
 function expand() {
   if (!popup) return null
@@ -63,7 +69,8 @@ function closeWallet() {
 }
 
 function checkIdle() {
-  if (active && Date.now() - lastUse >= IDLE) {
+  const elapsed = Date.now() - lastUse
+  if (active && (elapsed < 0 || elapsed >= IDLE)) {
     closeWallet()
     return true
   }
@@ -86,7 +93,44 @@ window.addEventListener('pagehide', () => {
 window.addEventListener('pageshow', e => { if (e.persisted) void start() })
 
 function backupButton(session: Session, primary = false) {
-  return download('tomei-' + session.owner.slice(-10) + '.wallet.json', session.backup, '암호화 백업 저장', primary)
+  return download('tomei-' + session.owner.slice(-10) + '.wallet.json', async () => {
+    await session.assertCurrent()
+    return session.backup
+  }, '암호화 백업 저장', primary)
+}
+
+function backupCheck(session: Session) {
+  const file = input('backup-file', 'file')
+  file.accept = '.json,application/json'
+  const pass = input('backup-password', 'password', '저장 당시의 비밀번호')
+  const status = div('backup-result')
+  status.setAttribute('role', 'status')
+  const verify = form('백업 확인하기', 'shield', async () => {
+    status.replaceChildren()
+    const selected = file.files?.[0]
+    const password = pass.value
+    pass.value = ''
+    const result = await session.checkBackup(await readFile(selected), password)
+    if (!status.isConnected || file.files?.[0] !== selected || session !== active) return
+    status.replaceChildren(div('success', icon('shield'), el('strong', '', '지갑 주소가 일치합니다.')),
+      hint(`보낸 기록 ${result.count}건이 들어 있습니다.`),
+      result.exact ? hint('현재 저장된 지갑과 같은 백업입니다.') :
+        warn('현재 저장된 파일과 다릅니다. 최신 기록과 비밀번호를 보관하려면 새 백업을 저장하세요.'))
+    status.scrollIntoView({ block: 'nearest' })
+  }, hint('파일을 이 기기에서 열어 내 주소와 대조합니다. 현재 지갑과 네트워크 설정은 바뀌지 않습니다.'),
+  field('확인할 백업 파일', file), field('백업 비밀번호', pass))
+  const clear = () => {
+    status.replaceChildren()
+    verify.querySelector('.error')!.textContent = ''
+  }
+  file.onchange = () => { pass.value = ''; clear() }
+  pass.oninput = clear
+  const panel = el('details', 'backup-check', el('summary', '', '저장한 백업 확인'), verify, status)
+  panel.ontoggle = () => {
+    if (panel.open) panel.scrollIntoView({ block: 'nearest' })
+    else { verify.reset(); clear() }
+  }
+  return panel
 }
 
 function access(old: string | null, restore = false) {
@@ -117,13 +161,14 @@ function access(old: string | null, restore = false) {
       if (revision !== current) return vault.lock()
       try {
         if (old === null) await store(null, text)
+        else check(await load() === old, '다른 창에서 지갑이 변경되었습니다. 창을 다시 열어 주세요.')
       } catch (error) {
         vault.lock()
         throw error
       }
       if (revision !== current) return vault.lock()
       lastUse = Date.now()
-      const session = new Session(vault, data, text, store)
+      const session = new Session(vault, data, text, store, load)
       active = session
       if (create) backupPage(session)
       else show(session, 'home')
@@ -141,8 +186,10 @@ function access(old: string | null, restore = false) {
     : restore ? '다른 기기에서 저장한 .wallet.json 파일을 선택하세요. 공개 실험망에 연결됩니다.'
     : '이 기기에 저장한 지갑을 엽니다. 5분 동안 사용하지 않으면 자동으로 잠깁니다.'
   const panel = div('access-panel', div('access-content', heading(title), hint(subhead), login,
-    old === null && button(restore ? '새 지갑 만들기' : '백업 파일로 복원', 'subtle wide',
-      () => access(null, !restore), restore ? 'back' : 'upload'),
+    div('access-links',
+      old === null && button(restore ? '새 지갑 만들기' : '백업 파일로 복원', 'subtle',
+        () => access(null, !restore), restore ? 'back' : 'upload'),
+      !restore && button('오프라인 검증', 'subtle', offlineCheck, 'shield')),
     div('scope', icon('info'), 'tomeiChain 공증 전용 · BTC 송수신 불가')))
   mount(el('main', 'access', intro, panel))
 }
@@ -199,7 +246,7 @@ function shell(session: Session, page: Page, content: HTMLElement) {
   const net = button('', 'network', () => show(session, 'settings'))
   net.id = 'network'
   const header = el('header', 'top', brand(), net, div('toolbar', expand(),
-    button('지갑 잠금', 'muted', closeWallet, 'lock', true)))
+    button('지갑 잠금', 'muted', () => { closeWallet(); locks?.postMessage('lock') }, 'lock', true)))
   mount(div('shell', header, nav, div('rail-end', 'tomeiChain', ' · v' + APP_VERSION),
     el('main', 'main', content)))
   refreshStatus(session)
@@ -215,7 +262,8 @@ function backupPage(session: Session) {
     hint('기기 분실이나 확장 프로그램 삭제에 대비해 암호화 파일을 다른 안전한 장소에 보관하세요.'),
     div('identity', seal(session.owner), div('', el('b', '', '내 지갑 주소'), code(session.owner))),
     warn('복원하려면 백업 파일과 저장 당시의 비밀번호가 모두 필요합니다. 두 가지를 따로 보관하세요.'),
-    backupButton(session, true), button('지갑으로 이동', 'subtle', () => show(session, 'home'), 'right')))
+    backupButton(session, true), backupCheck(session),
+    button('지갑으로 이동', 'subtle', () => show(session, 'home'), 'right')))
 }
 
 function rowStatus(row: Row) {
@@ -386,7 +434,7 @@ function review(session: Session, draft: Draft, row?: Row) {
     check(session.peer.net === net, '네트워크가 바뀌었습니다. 내용을 다시 확인하세요.')
     if (row) await session.authorize(password.value)
     if (current !== revision) return
-    const item = row ?? await session.prepare(draft, password.value)
+    const item = row ?? await session.prepare(draft, password.value, cancel.signal)
     password.value = ''
     const secret = token.value
     token.value = ''
@@ -508,23 +556,33 @@ function detail(session: Session, row: Row, poll = false) {
   if (poll) void test(true)
 }
 
-function verification(session: Session) {
+function offlineCheck() {
+  mount(div('offline-check', el('header', 'top', brand(),
+    div('actions', button('지갑으로 돌아가기', 'subtle small', start, 'back'), expand())),
+    el('main', 'main', verification())))
+}
+
+function verification(session?: Session) {
   const id = input('tx-id', 'text', '64자리 거래 ID')
   const file = input('proof-file', 'file')
   file.accept = '.json,application/json'
-  file.required = false
+  file.required = !session
+  const chain = input('proof-chain', 'text', '64자리 체인 ID')
+  chain.value = PUBLIC.chain
   const outcome = div('outcome')
   outcome.setAttribute('aria-live', 'polite')
   const clear = () => outcome.replaceChildren()
-  const fileField = field('증명 또는 기록 파일 (선택)', file, '파일을 선택하면 노드에 요청하지 않고 기기에서 검증합니다.')
+  const fileField = field(session ? '증명 또는 기록 파일 (선택)' : '영수증 또는 포함 증명', file,
+    session ? '파일을 선택하면 노드에 요청하지 않고 기기에서 검증합니다.' : '.receipt.json 또는 .proof.json 파일을 선택하세요.')
   const remove = button('선택 해제', 'text-button', () => {
     file.value = ''
     remove.hidden = true
     clear()
   })
   remove.hidden = true
-  fileField.prepend(remove)
+  if (session) fileField.prepend(remove)
   id.oninput = clear
+  chain.oninput = clear
   file.onchange = () => {
     remove.hidden = !file.files?.length
     clear()
@@ -532,7 +590,7 @@ function verification(session: Session) {
   const verify = form('검증하기', 'shield', async () => {
     clear()
     const txId = hash(id.value.trim().toLowerCase())
-    const pin = session.peer.net.chain
+    const pin = session?.peer.net.chain ?? hash(chain.value.trim().toLowerCase())
     const selected = file.files?.[0]
     if (selected) {
       const raw = object(parse(await readFile(selected, 65536)))
@@ -543,13 +601,17 @@ function verification(session: Session) {
         outcome.append(evidence(verifyProof(raw, txId, pin), txId, raw))
       }
     } else {
+      check(session, '검증할 파일을 선택하세요.')
       const { proof, result } = await session.peer.inclusion(txId)
       outcome.append(evidence(result, txId, proof))
     }
     outcome.scrollIntoView({ block: 'nearest' })
   }, field('거래 ID', id, '신뢰하는 경로로 전달받은 거래 ID를 입력하세요.'),
-  fileField, fact('체인 ID', code(session.peer.net.chain)))
-  return div('narrow verification', heading('거래 검증'), verify, outcome)
+  fileField, session ? fact('체인 ID', code(session.peer.net.chain)) :
+    field('체인 ID', chain, '공개 실험망 외에는 따로 확인한 ID를 입력하세요.'))
+  return div('narrow verification', heading(session ? '거래 검증' : '오프라인 검증'),
+    !session && hint('지갑을 열거나 노드에 접속하지 않고 검증합니다.'),
+    verify, outcome)
 }
 
 function settings(session: Session) {
@@ -559,7 +621,7 @@ function settings(session: Session) {
   url.value = net.url
   chain.value = net.chain
   const server = form('연결 확인 후 저장', 'check', async () => {
-    const result = await session.switchNetwork(network(url.value.trim(), chain.value.trim().toLowerCase()))
+    const result = await session.switchNetwork(network(url.value.trim(), chain.value.trim().toLowerCase()), cancel.signal)
     if (active !== session) return
     tip = result
     connecting = false
@@ -575,14 +637,16 @@ function settings(session: Session) {
     check(next.value === again.value, '새 비밀번호가 일치하지 않습니다.')
     check(next.value !== current.value, '기존과 다른 비밀번호를 입력하세요.')
     await session.changePassword(current.value, next.value)
+    locks?.postMessage('lock')
     current.value = next.value = again.value = ''
     backupPage(session)
   }, field('현재 비밀번호', current), field('새 비밀번호', next), field('새 비밀번호 확인', again),
   hint('기존 백업은 이전 비밀번호로 계속 열립니다. 변경 후 새 파일을 저장하세요.'))
   return div('narrow settings', heading('지갑 설정'),
     div('group', el('h2', '', '백업과 잠금'),
-      hint('개인키와 보낸 기록을 암호화한 파일을 저장합니다. 5분 동안 사용하지 않으면 지갑이 잠깁니다.'),
-      backupButton(session), el('details', '', el('summary', '', '비밀번호 변경'), changePassword)),
+      hint('백업 파일에는 개인키와 보낸 기록이 암호화되어 있습니다. 사용하지 않는 창은 5분 후 잠깁니다.'),
+      backupButton(session), backupCheck(session),
+      el('details', 'password-change', el('summary', '', '비밀번호 변경'), changePassword)),
     div('group', el('h2', '', '네트워크'),
       hint('HTTPS 노드 또는 이 기기의 로컬 노드에 연결할 수 있습니다. 읽기 전용 노드에서는 보낼 수 없습니다.'),
       server),

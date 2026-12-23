@@ -5,7 +5,14 @@ import { build } from 'esbuild'
 const manifest = JSON.parse(await readFile('src/manifest.json', 'utf8'))
 const pkg = JSON.parse(await readFile('package.json', 'utf8'))
 const config = JSON.parse(await readFile('src-tauri/tauri.conf.json', 'utf8'))
-if (pkg.version !== manifest.version || pkg.version !== config.version) throw Error('Release version mismatch')
+const cargo = await readFile('src-tauri/Cargo.toml', 'utf8')
+const version = cargo.split('[package]')[1]?.split('[')[0]?.match(/^version\s*=\s*"([^"]+)"/m)?.[1]
+if (![version, config.version, manifest.version].every(value => value === pkg.version)) {
+  throw Error('Release version mismatch')
+}
+if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== 'wallet-v' + pkg.version) {
+  throw Error('Wallet package version differs from the requested release tag')
+}
 
 const icons = (source, dir, ...sizes) => execFileSync(process.execPath,
   ['node_modules/@tauri-apps/cli/tauri.js', 'icon', source, '-o', dir, ...sizes.flatMap(s => ['-p', s])], { stdio: 'pipe' })

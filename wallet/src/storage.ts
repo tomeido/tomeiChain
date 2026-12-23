@@ -70,5 +70,9 @@ export async function saveCopy(name: string, text: string) {
 
 export async function readFile(file: File | undefined, max = MAX_VAULT) {
   check(file && file.size > 0 && file.size <= max, '파일이 비었거나 크기 제한을 초과했습니다.')
-  return file.text()
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+  } catch {
+    throw new UserError('파일을 읽지 못했습니다. 원본 JSON 파일을 다시 선택하세요.')
+  }
 }

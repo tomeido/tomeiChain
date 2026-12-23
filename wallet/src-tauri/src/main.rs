@@ -63,6 +63,35 @@ fn replace_file(path: &Path, previous: Option<&str>, text: &str) -> io::Result<b
     Ok(true)
 }
 
+// The save dialog can return other spellings of the same path. Keep exports
+// out of the private data directory, including paths via directory symlinks.
+fn check_export_path(path: &Path, vault: &Path) -> io::Result<()> {
+    if !path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let private = vault.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    match private.canonicalize() {
+        Ok(dir) if parent.canonicalize()?.starts_with(&dir) => {
+            return Err(io::ErrorKind::PermissionDenied.into())
+        }
+        Ok(_) => {}
+        // Offline verification also works before a wallet is created.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    match path.symlink_metadata() {
+        Ok(meta) if !meta.is_file() => Err(io::ErrorKind::PermissionDenied.into()),
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 #[tauri::command]
 async fn load_wallet(app: tauri::AppHandle) -> Result<Option<String>, String> {
     read_file(&vault_file(&app)?).map_err(|_| "지갑 파일을 읽지 못했습니다.".into())
@@ -98,9 +127,8 @@ async fn save_copy(app: tauri::AppHandle, name: String, text: String) -> Result<
         return Ok(false);
     };
     let path = file.into_path().map_err(|_| "다른 경로를 선택하세요.")?;
-    if path == vault_file(&app)? {
-        return Err("사용 중인 지갑과 다른 경로를 선택하세요.".into());
-    }
+    check_export_path(&path, &vault_file(&app)?)
+        .map_err(|_| "앱 데이터 폴더 밖에 .json 파일로 저장하세요.".to_string())?;
     write_atomic(&path, &text).map_err(|_| "파일을 저장하지 못했습니다.")?;
     Ok(true)
 }
@@ -132,5 +160,28 @@ mod tests {
         assert!(!replace_file(&path, Some("first"), "stale").unwrap());
         assert!(replace_file(&path, Some("next"), "").is_err());
         assert_eq!(read_file(&path).unwrap().as_deref(), Some("next"));
+    }
+
+    #[test]
+    fn exports_cannot_replace_private_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let path = root.join("app").join("wallet.json");
+        let export = root.join("backup.json");
+        check_export_path(&export, &path).unwrap();
+        assert!(replace_file(&path, None, "encrypted").unwrap());
+        check_export_path(&export, &path).unwrap();
+        assert!(check_export_path(&path, &path).is_err());
+        assert!(check_export_path(&root.join("app/./copy.json"), &path).is_err());
+        assert!(check_export_path(&root.join("backup.txt"), &path).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(root.join("app"), root.join("alias")).unwrap();
+            symlink(&path, &export).unwrap();
+            assert!(check_export_path(&root.join("alias/wallet.json"), &path).is_err());
+            assert!(check_export_path(&export, &path).is_err());
+        }
+        assert_eq!(read_file(&path).unwrap().as_deref(), Some("encrypted"));
     }
 }
