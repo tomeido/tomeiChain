@@ -3,7 +3,7 @@
 const picker = document.querySelector('#package')
 const result = document.querySelector('#result')
 const packages = Array.from(document.querySelectorAll('.packages a'))
-const mismatch = '이 시험판의 설치 파일과 일치하지 않습니다. 실행하지 말고 위 목록에서 다시 내려받으세요.'
+const mismatch = 'tomei Wallet 1.0.0의 설치 파일과 일치하지 않습니다. 실행하지 말고 위 목록에서 다시 내려받으세요.'
 
 function report(state, message, digest) {
   result.dataset.state = state
