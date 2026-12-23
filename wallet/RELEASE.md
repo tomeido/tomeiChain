@@ -37,7 +37,7 @@ gh attestation verify tomei-wallet-1.0.0-chrome.zip --repo tomeido/tomeiChain --
 ## 관리자를 위한 배포 절차
 
 1. [소스 빌드와 테스트](README.md#소스에서-빌드)를 실행하고 의존성 잠금 파일과 권한 변경을 검토합니다. `npm audit`과 `cargo audit -f src-tauri/Cargo.lock`으로 알려진 문제를 확인합니다. 결과가 깨끗해도 미발견 취약점이 있을 수 있습니다.
-2. 검토한 커밋에 새 `wallet-vX.Y.Z` 태그를 지정합니다. [지갑 워크플로](../.github/workflows/wallet.yml)를 태그에서 수동 실행합니다. 빌드 스크립트가 JavaScript, Rust, Tauri, 확장 프로그램의 버전을 태그와 비교합니다.
+2. 검토한 커밋에 새 `wallet-vX.Y.Z` 태그를 지정합니다. [지갑 워크플로](../.github/workflows/wallet.yml)를 태그에서 수동 실행합니다. 빌드 스크립트가 JavaScript, Rust, Tauri, 확장 프로그램의 버전을 태그와 비교합니다. 기본 macOS 실행 환경은 Intel입니다. [GitHub 실행 환경](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) 배정이 지연되거나 Apple Silicon에서 실행을 확인하려면 `apple_silicon_runner`를 선택해 같은 태그에서 실행하세요. 두 환경 모두 범용 ZIP을 만듭니다.
 3. 세 운영체제 작업이 통과하면 별도 작업이 다섯 파일과 해시 목록에 대해 GitHub 출처 증명을 생성합니다. 빌드와 테스트에는 증명 발급 권한이 없습니다. 태그와 커밋을 지정한 검증까지 완료된 실행의 산출물만 사용합니다.
 4. 릴리스 초안에서 모든 파일을 다시 내려받아 대조한 뒤 공개합니다. 다운로드 페이지는 `wallet/downloads`에 관리합니다. 링크, 크기, 해시, 도움말을 해당 릴리스와 맞추고 이 폴더만 GitHub Pages에 게시합니다. 이전 버전은 별도 태그로 보존합니다.
 5. 결함이 확인되면 영향과 대응을 릴리스에 알리고, 다운로드 페이지에서 해당 버전의 배포를 중단합니다. 기존 태그나 파일을 바꾸지 않고 수정된 버전을 새 태그로 배포합니다. 복구하려는 사용자는 먼저 현재 백업과 주소를 따로 보관해야 합니다.

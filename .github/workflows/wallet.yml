@@ -7,6 +7,11 @@ on:
   pull_request:
     paths: ['wallet/**', '.github/workflows/wallet.yml']
   workflow_dispatch:
+    inputs:
+      apple_silicon_runner:
+        description: Run the universal macOS build and launch test on Apple Silicon
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,7 +27,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        os:
+          - ubuntu-24.04
+          - windows-2025
+          # Use a fixed set of hosted runners. Both produce the universal ZIP.
+          - ${{ inputs.apple_silicon_runner && 'macos-15' || 'macos-15-intel' }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
