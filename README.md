@@ -1,5 +1,9 @@
 # tomeiChain
 
+> **[tomei Wallet 다운로드](https://tomeido.github.io/tomeiChain/)** · [설치 및 사용 안내](wallet/README.md) · [시험판 v0.1.0](https://github.com/tomeido/tomeiChain/releases/tag/wallet-v0.1.0)
+>
+> Windows, macOS, Linux 앱과 [Chrome 확장](wallet/README.md#크롬-확장-프로그램)에서 전체 체인을 내려받지 않고 공증 기록에 서명하고 검증할 수 있습니다. 비트코인과 토큰은 지원하지 않습니다.
+
 Rust와 내장 DB `sled`로 실행하는 경량 데이터 공증 체인입니다. 누구나 **독립적인 검증·보관 노드(follower)** 를 운영하고, 다른 노드에 검증 가능한 블록을 제공할 수 있습니다. HeartCritiqueEAS의 서명 번들과 mantis-cad의 블록 앵커를 저장합니다.
 
 블록 생산은 현재 **단일 authority(시퀀서)** 가 담당합니다. follower는 고정한 authority 공개키로 Ed25519 서명을 검증하고, 블록 연결·해시·트랜잭션 ID·머클 루트를 검증한 뒤 자기 디스크에 저장합니다. 저장과 조회 경로를 여러 운영자에게 분산하는 구조이며, 다중 검증자 합의·리더 선출·PoS·자동 피어 검색은 구현하지 않았습니다. authority가 멈추면 기존 데이터 조회와 복제는 계속할 수 있지만 새로운 블록은 만들어지지 않습니다.

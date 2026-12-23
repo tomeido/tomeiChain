@@ -2,21 +2,23 @@
 
 tomeiChain의 서명된 공증 기록을 주고받는 한국어 경량 지갑입니다. 전체 체인을 내려받지 않습니다. 데스크톱 앱과 Chrome 확장에서 같은 주소와 암호화 백업 형식을 씁니다. **비트코인이나 토큰을 보관하거나 전송할 수 없습니다.** Bitcoin Core의 지갑 파일, 복구 문구, 개인키를 입력하지 마세요.
 
-[시험판 내려받기](https://github.com/tomeido/tomeiChain/releases/tag/wallet-v0.1.0) · [데이터 처리 안내](PRIVACY.md) · [기록과 검증 규칙](PROTOCOL.md)
+[다운로드와 파일 확인](https://tomeido.github.io/tomeiChain/) · [GitHub 시험판 v0.1.0](https://github.com/tomeido/tomeiChain/releases/tag/wallet-v0.1.0) · [데이터 처리 안내](PRIVACY.md) · [기록과 검증 규칙](PROTOCOL.md)
 
 ## 설치
 
 | 환경 | 파일 | 설치 방법 |
 |---|---|---|
-| Windows x64 | `tomei-wallet-0.1.0-windows-x64-setup.exe` | 설치 마법사 실행. 시스템의 [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)를 이용합니다. |
-| Windows x64 단일 실행 파일 | `tomei-wallet-0.1.0-windows-x64.exe` | WebView2가 설치된 환경에서 바로 실행합니다. 지갑은 Windows 사용자 데이터에 저장됩니다. |
-| Debian/Ubuntu x86-64 | `tomei-wallet-0.1.0-linux-amd64.deb` | 다운로드한 폴더에서 `sudo apt install ./tomei-wallet-0.1.0-linux-amd64.deb` 실행 후 앱 메뉴에서 엽니다. GTK 3과 WebKitGTK 4.1을 사용합니다. |
-| macOS Apple Silicon·Intel | `tomei-wallet-0.1.0-macos-universal.zip` | 압축을 풀고 `tomei Wallet.app`을 응용 프로그램 폴더로 옮깁니다. |
-| Chrome 120 이상 | `tomei-wallet-0.1.0-chrome.zip` | 아래 절차로 직접 로드합니다. |
+| Windows x64 | [`tomei-wallet-0.1.0-windows-x64-setup.exe`](https://github.com/tomeido/tomeiChain/releases/download/wallet-v0.1.0/tomei-wallet-0.1.0-windows-x64-setup.exe) | 설치 마법사 실행. 시스템의 [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)를 이용합니다. |
+| Windows x64 단일 실행 파일 | [`tomei-wallet-0.1.0-windows-x64.exe`](https://github.com/tomeido/tomeiChain/releases/download/wallet-v0.1.0/tomei-wallet-0.1.0-windows-x64.exe) | WebView2가 설치된 환경에서 바로 실행합니다. 지갑은 Windows 사용자 데이터에 저장됩니다. |
+| Debian/Ubuntu x86-64 | [`tomei-wallet-0.1.0-linux-amd64.deb`](https://github.com/tomeido/tomeiChain/releases/download/wallet-v0.1.0/tomei-wallet-0.1.0-linux-amd64.deb) | 다운로드한 폴더에서 `sudo apt install ./tomei-wallet-0.1.0-linux-amd64.deb` 실행 후 앱 메뉴에서 엽니다. GTK 3과 WebKitGTK 4.1을 사용합니다. |
+| macOS 13 이상 Apple Silicon·Intel | [`tomei-wallet-0.1.0-macos-universal.zip`](https://github.com/tomeido/tomeiChain/releases/download/wallet-v0.1.0/tomei-wallet-0.1.0-macos-universal.zip) | 압축을 풀고 `tomei Wallet.app`을 응용 프로그램 폴더로 옮깁니다. |
+| Chrome 120 이상 | [`tomei-wallet-0.1.0-chrome.zip`](https://github.com/tomeido/tomeiChain/releases/download/wallet-v0.1.0/tomei-wallet-0.1.0-chrome.zip) | 아래 절차로 직접 로드합니다. |
 
 Windows 배포본에는 게시자 인증서가 없습니다. macOS 패키지는 임시 서명으로 빌드했으며 Apple 공증을 받지 않았습니다. 운영체제가 실행을 차단할 수 있습니다. 이 경우 보호 기능은 켜 둔 채 소스에서 빌드하거나 다른 환경에서 실행하세요. 최초 시험판이며 외부 보안 감사를 받지 않았습니다.
 
-설치하기 전에 릴리스의 `SHA256SUMS`와 파일 해시가 일치하는지 확인하세요. Linux는 `sha256sum 파일이름`, macOS는 `shasum -a 256 파일이름`, Windows PowerShell은 `Get-FileHash 파일이름 -Algorithm SHA256`으로 계산합니다. 해시가 다르면 실행하지 마세요.
+설치하기 전에 [다운로드 페이지의 파일 확인](https://tomeido.github.io/tomeiChain/#check)에서 내려받은 설치 파일이나 ZIP을 선택하세요. 브라우저가 이 기기에서 파일을 읽고 릴리스의 [SHA256SUMS](https://github.com/tomeido/tomeiChain/releases/download/wallet-v0.1.0/SHA256SUMS)와 대조합니다.
+
+직접 비교할 수도 있습니다. Linux는 `sha256sum 파일이름`, macOS는 `shasum -a 256 파일이름`, Windows PowerShell은 `Get-FileHash 파일이름 -Algorithm SHA256`으로 계산합니다. 해시가 다르면 실행하지 마세요.
 
 ### 크롬 확장 프로그램
 
