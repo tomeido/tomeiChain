@@ -247,7 +247,7 @@ function shell(session: Session, page: Page, content: HTMLElement) {
   net.id = 'network'
   const header = el('header', 'top', brand(), net, div('toolbar', expand(),
     button('지갑 잠금', 'muted', () => { closeWallet(); locks?.postMessage('lock') }, 'lock', true)))
-  mount(div('shell', header, nav, div('rail-end', 'tomeiChain', ' · v' + APP_VERSION),
+  mount(div('shell', header, nav, el('footer', 'rail-end', 'tomeiChain', ' · v' + APP_VERSION),
     el('main', 'main', content)))
   refreshStatus(session)
 }

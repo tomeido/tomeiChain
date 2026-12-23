@@ -165,6 +165,8 @@ try {
   assert.notEqual(bobAddress, aliceAddress)
   await click(bob, '지갑으로 이동')
   await configure(bob)
+  const version = await bob.evaluate(() => chrome.runtime.getManifest().version)
+  assert.equal(await bob.getByRole('contentinfo').innerText(), 'tomeiChain · v' + version)
   await shot(bob, 'desktop-home')
   await nav(bob, '보내기')
   await shot(bob, 'desktop-send')
