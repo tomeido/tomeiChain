@@ -2,6 +2,18 @@
 
 2026년 12월 23일에 확인한 정식판의 배포 경로와 검증 방법입니다. 배포 단위는 GitHub 저장소 `tomeido/tomeiChain`의 `wallet-v1.0.0` 태그입니다. 지갑 버전은 체인 데몬의 버전과 따로 관리합니다. 공개 네트워크는 계속 단일 서명자가 운영하는 실험망입니다.
 
+## 1.0.0 검증 결과
+
+[원본 커밋](https://github.com/tomeido/tomeiChain/commit/e2256ad97bca67afa98528e73b098840d395ef3f) · [태그 빌드](https://github.com/tomeido/tomeiChain/actions/runs/51260967925) · [GitHub 출처 증명](https://github.com/tomeido/tomeiChain/attestations/85636241)
+
+| 환경 | 확인한 내용 |
+|---|---|
+| [Windows x64](https://github.com/tomeido/tomeiChain/actions/runs/51260967925/job/158342739761) | 0.1.0에서 생성한 지갑을 설치판으로 열었습니다. 주소와 암호화 파일이 유지됐고 잠금과 잠금 해제가 작동했습니다. |
+| [macOS](https://github.com/tomeido/tomeiChain/actions/runs/51260967925/job/158342740267) | 배포 ZIP을 풀어 앱 식별자와 버전, 임시 서명, x86_64·arm64 코드를 확인했습니다. Intel Mac에서 실행했습니다. Apple Silicon에서 직접 실행하거나 기존 지갑을 여는 과정은 확인하지 못했습니다. |
+| [Linux와 Chrome](https://github.com/tomeido/tomeiChain/actions/runs/51260967925/job/158342740332) | 시험판에서 이전한 지갑의 주소와 기록을 대조했습니다. Chrome에서는 같은 폴더 업데이트와 새 프로필 복원이 모두 통과했습니다. |
+
+별도의 임시 환경에서 Debian 12의 패키지 설치와 업데이트, Chrome 120·159의 확장 프로그램 동작, Chrome과 Linux 사이의 백업 이전도 확인했습니다. Chrome ZIP은 깨끗한 소스 사본에서 다시 빌드한 파일과 바이트 단위로 일치했습니다. 이 결과는 외부 보안 감사를 대신하지 않습니다.
+
 ## 배포 경로
 
 | 경로 | 제공 방식 | 확인할 사항 |
@@ -20,10 +32,10 @@
 3. 출처도 확인하려면 [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify)에서 아래 예시의 파일명만 내려받은 파일로 바꿔 실행하세요. GitHub에 로그인한 최신 CLI가 필요할 수 있습니다. GitHub에서 검증 자료를 가져올 때 파일의 해시가 사용됩니다.
 
 ```sh
-gh attestation verify tomei-wallet-1.0.0-chrome.zip --repo tomeido/tomeiChain --signer-workflow tomeido/tomeiChain/.github/workflows/wallet.yml --source-ref refs/tags/wallet-v1.0.0 --deny-self-hosted-runners
+gh attestation verify tomei-wallet-1.0.0-chrome.zip --repo tomeido/tomeiChain --signer-workflow tomeido/tomeiChain/.github/workflows/wallet.yml --source-ref refs/tags/wallet-v1.0.0 --source-digest e2256ad97bca67afa98528e73b098840d395ef3f --deny-self-hosted-runners
 ```
 
-더 엄격하게 확인하려면 별도 경로로 확인한 원본 커밋의 40자리 값을 `--source-digest`에 지정합니다. 릴리스에 포함된 `tomei-wallet-1.0.0.sigstore.json`을 내려받아 `--bundle tomei-wallet-1.0.0.sigstore.json`으로 지정할 수도 있습니다. GitHub가 설명하는 [빌드 출처 증명](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)의 검증 대상은 다섯 배포 파일과 해시 목록입니다. 스크린샷과 스토어 제출용 자료는 설치 파일이 아닙니다.
+`--source-digest`는 위 원본 커밋의 40자리 값입니다. 릴리스에 포함된 `tomei-wallet-1.0.0.sigstore.json`을 내려받아 `--bundle tomei-wallet-1.0.0.sigstore.json`으로 지정할 수도 있습니다. GitHub가 설명하는 [빌드 출처 증명](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)의 검증 대상은 다섯 배포 파일과 해시 목록입니다. 스크린샷과 스토어 제출용 자료는 설치 파일이 아닙니다.
 
 ## 시험판 업그레이드 검사
 

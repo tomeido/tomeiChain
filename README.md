@@ -1,6 +1,6 @@
 # tomeiChain
 
-> **[tomei Wallet 다운로드](https://tomeido.github.io/tomeiChain/)** · [설치 및 사용 안내](wallet/README.md) · [시험판 v0.1.0](https://github.com/tomeido/tomeiChain/releases/tag/wallet-v0.1.0)
+> **[tomei Wallet 다운로드](https://tomeido.github.io/tomeiChain/)** · [정식판 v1.0.0](https://github.com/tomeido/tomeiChain/releases/tag/wallet-v1.0.0) · [설치 및 사용 안내](wallet/README.md) · [시험판에서 업데이트](wallet/README.md#010에서-업데이트하기) · [빌드 출처 확인](wallet/RELEASE.md#다운로드한-설치-파일-검증)
 >
 > Windows, macOS, Linux 앱과 [Chrome 확장](wallet/README.md#크롬-확장-프로그램)에서 전체 체인을 내려받지 않고 공증 기록에 서명하고 검증할 수 있습니다. 비트코인과 토큰은 지원하지 않습니다.
 
