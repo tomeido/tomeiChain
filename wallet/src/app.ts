@@ -1,6 +1,7 @@
 import { copy, copyValue, download, explain, form, toast } from './actions.ts'
 import { PUBLIC, verifyProof, type verifyTip } from './chain.ts'
 import { check, hash, object, parse, utf8 } from './data.ts'
+import { fileGuide } from './guide.ts'
 import { network } from './peer.ts'
 import { addressKey, fileHash, verifiedRecord, type Verified } from './record.ts'
 import { Session, type Draft, type Row } from './session.ts'
@@ -486,7 +487,11 @@ function evidence(data: Verified['result'], id: string, proof: unknown, record?:
   !record && hint('거래 ID가 서명된 블록에 포함됐음을 확인했습니다. 원문과 발신자 서명은 별도로 확인하세요.'),
   div('actions exports',
     record && download('tomei-' + id.slice(0, 12) + '.receipt.json', JSON.stringify(record.receipt), '기록과 증명 저장'),
-    download('tomei-' + id.slice(0, 12) + '.proof.json', JSON.stringify(proof), '포함 증명 저장')))
+    download('tomei-' + id.slice(0, 12) + '.proof.json', JSON.stringify(proof), '포함 증명 저장')),
+  record?.body.kind === 'sha256' && el('details', 'file-guide',
+    el('summary', '', '받는 사람에게 검증 방법 알려 주기'),
+    hint('원본 파일과 ‘기록과 증명 저장’으로 받은 영수증을 보내세요. 검증 페이지 주소와 두 ID는 따로 전달하세요.'),
+    copy(fileGuide(id, record.body.chain), '검증 주소와 두 ID 복사', true)))
 }
 
 function description(row: Row) {

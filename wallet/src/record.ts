@@ -95,12 +95,21 @@ export function verifiedRecord(raw: unknown, proof: unknown, id: string, pin: st
 
 export type Verified = ReturnType<typeof verifiedRecord>
 
-export async function fileHash(file: Blob, signal?: AbortSignal) {
+export async function fileHash(file: Blob, signal?: AbortSignal, progress?: (percent: number) => void) {
   const state = sha256.create()
   const step = 1024 * 1024
+  let last = 0
+  signal?.throwIfAborted()
   for (let offset = 0; offset < file.size; offset += step) {
+    const bytes = await file.slice(offset, offset + step).arrayBuffer()
     signal?.throwIfAborted()
-    state.update(new Uint8Array(await file.slice(offset, offset + step).arrayBuffer()))
+    state.update(new Uint8Array(bytes))
+    const percent = Math.floor((offset + bytes.byteLength) / file.size * 100)
+    if (percent > last) progress?.(percent)
+    last = percent
+    signal?.throwIfAborted()
   }
+  if (!file.size) progress?.(100)
+  signal?.throwIfAborted()
   return hex(state.digest())
 }

@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '{{scriptHash}}'; style-src '{{styleHash}}'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#101523">
+  <title>{{title}}</title>
+  <meta name="description" content="{{description}}">
+  <link rel="canonical" href="{{url}}">
+  <link rel="alternate" hreflang="ko" href="{{base}}verify/">
+  <link rel="alternate" hreflang="en" href="{{base}}verify/en/">
+  <link rel="alternate" hreflang="x-default" href="{{base}}verify/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="tomeiChain">
+  <meta property="og:title" content="{{title}}">
+  <meta property="og:description" content="{{description}}">
+  <meta property="og:url" content="{{url}}">
+  <meta property="og:locale" content="{{ko_KR|en_US}}">
+  <meta property="og:image" content="{{url}}preview.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="{{imageAlt}}">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="{{mark}}" type="image/svg+xml">
+  <style>{{style}}</style>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="file" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5z M14 2v6h5M9 12h6m-6 4h4"/></symbol>
+    <symbol id="good" viewBox="0 0 24 24"><path d="m12 2 8.5 3.5V11c0 5-4.5 9-8.5 11-4-2-8.5-6-8.5-11V5.5zM8 12l2.6 2.6 5.4-5.4"/></symbol>
+    <symbol id="bad" viewBox="0 0 24 24"><path d="m12 2 8.5 3.5V11c0 5-4.5 9-8.5 11-4-2-8.5-6-8.5-11V5.5zM9.5 9l5 5m0-5-5 5"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></symbol>
+    <symbol id="doc" viewBox="0 0 24 24"><path d="M5 2h14v20l-3.5-2-3.5 2-3.5-2L5 22zM9 7h6m-6 4h6m-6 4h3"/></symbol>
+    <symbol id="link" viewBox="0 0 24 24"><path d="m9 15 6-6M9 8l4-4a5 5 0 0 1 7 7l-4 4m-1 1-4 4a5 5 0 0 1-7-7l4-4"/></symbol>
+  </svg>
+  <header>
+    <nav class="wrap" aria-label="{{주요 메뉴|Main navigation}}">
+      <a class="brand" href="{{url}}"><img src="{{mark}}" alt="" width="34" height="34"><span><b>tomei</b>Chain</span></a>
+      <a href="{{base}}">{{지갑 다운로드|Wallet}}</a>
+      <a class="source" href="{{repo}}">GitHub</a>
+      <a id="language" lang="{{en|ko}}" hreflang="{{en|ko}}" href="{{other}}">{{English|한국어}}</a>
+    </nav>
+  </header>
+  <main class="wrap">
+    <section class="lead">
+      <h1>{{받은 파일이 원본과 같을까요?|Is this the file they signed?}}</h1>
+      <p>{{지갑 설치 없이 이 기기에서 파일과 tomeiChain 영수증을 대조하세요.|Check a file against a tomeiChain receipt on this device. No wallet needed.}}</p>
+      <button id="share" class="plain" hidden><svg aria-hidden="true"><use href="#link"/></svg>{{체험 링크 복사|Copy demo link}}</button>
+      <span id="share-note" role="status"></span>
+    </section>
+    <noscript><p>{{이 기기에서 검증하려면 JavaScript를 사용하거나 tomei Wallet의 오프라인 검증을 열어 주세요.|Enable JavaScript to check files on this device or use offline verification in tomei Wallet.}}</p></noscript>
+    <div id="tool" hidden>
+      <div class="modes">
+        <a id="demo-link" href="#demo">{{예시로 체험|Try an example}}</a>
+        <a id="check-link" href="#check">{{내 영수증 검증|Check my receipt}}</a>
+      </div>
+      <div class="work">
+        <div id="example">
+          <div class="order">
+            <h2>{{포스터 주문서|Poster order}}</h2>
+            <p>{{서명한 주문 수량은 120부입니다. 숫자 하나를 바꿔 보세요.|Change one digit in the order. The signed file calls for 120 copies.}}</p>
+            <div class="sheet">
+              <div class="filename">
+                <svg aria-hidden="true"><use href="#file"/></svg>
+                <b>posters.csv</b><span id="size"></span>
+              </div>
+              <table aria-label="{{예시 파일의 내용|Example file contents}}">
+                <thead><tr><th scope="col">{{품목|Item}}</th><th scope="col">{{규격|Size}}</th><th scope="col">{{수량|Quantity}}</th></tr></thead>
+                <tbody><tr><td>{{포스터|Poster}}</td><td>A3</td><td>1<mark id="digit">2</mark>0</td></tr></tbody>
+              </table>
+            </div>
+            <button class="action" id="change">{{170부로 바꾸기|Change to 170 copies}}</button>
+          </div>
+          <div class="sample-files">
+            <div class="files">
+              <a id="csv" download="posters.csv">{{주문서 저장|Save CSV}}</a>
+              <a id="sample" download="posters.receipt.json">{{예시 영수증 저장|Save sample receipt}}</a>
+            </div>
+            <p class="note">{{임시 체인에서 만든 예시입니다. 공개 실험망에 기록하지 않았습니다.|This example was signed on a temporary chain, separate from the public test network.}}</p>
+          </div>
+        </div>
+        <form id="personal" hidden autocomplete="off" novalidate>
+          <h2>{{영수증 또는 포함 증명|Receipt or inclusion proof}}</h2>
+          <p>{{거래 ID와 체인 ID는 영수증과 별도로 신뢰할 수 있는 경로에서 확인하세요.|Get the transaction and chain IDs from a trusted source separate from the receipt.}}</p>
+          <label for="receipt">{{증명 파일|Evidence file}} <span>JSON · {{최대 64 KiB|up to 64 KiB}}</span></label>
+          <input type="file" id="receipt" accept=".json,application/json" aria-describedby="file-hint" required>
+          <p class="note" id="file-hint">{{.receipt.json 또는 .proof.json만 선택하세요. 지갑 백업과 개인키는 사용하지 않습니다.|Choose a .receipt.json or .proof.json file. Keep wallet backups and private keys out of this tool.}}</p>
+          <label for="tx">{{거래 ID|Transaction ID}}</label>
+          <textarea id="tx" required rows="2" spellcheck="false" autocapitalize="off" placeholder="{{64자리 ID 또는 검증 안내|64 hex digits or a Wallet note}}"></textarea>
+          <p id="pasted" class="note" role="status" hidden>{{두 ID를 붙여넣었습니다. 검증하기 전에 신뢰하는 값인지 확인하세요.|Both IDs pasted. Check that you trust them before verifying.}}</p>
+          <details class="network">
+            <summary><span id="network"></span> {{체인 ID 확인·변경|View or change chain ID}}</summary>
+            <label for="chain">{{체인 ID|Chain ID}}</label>
+            <textarea id="chain" required rows="2" spellcheck="false" autocapitalize="off">{{chain}}</textarea>
+            <button type="button" class="plain" id="default-chain">{{공개 실험망 ID 사용|Use public test network}}</button>
+          </details>
+          <div class="actions">
+            <button class="action" id="verify" type="submit">{{검증하기|Verify}}</button>
+            <button type="reset" class="plain">{{초기화|Clear}}</button>
+          </div>
+          <p id="error" role="alert"></p>
+        </form>
+        <section id="report" aria-labelledby="verdict" tabindex="-1">
+          <h2 aria-live="polite" aria-atomic="true" id="verdict">
+            <svg aria-hidden="true"><use href="#doc"/></svg><span></span>
+          </h2>
+          <p id="explanation"></p>
+          <div id="compare" hidden>
+            <label for="original">{{대조할 원본 파일|File to compare}}</label>
+            <input type="file" id="original">
+            <div id="busy" hidden>
+              <span id="progress" role="status"></span>
+              <button class="plain" type="button" id="stop">{{취소|Cancel}}</button>
+            </div>
+          </div>
+          <div id="digests" hidden>
+            <div class="hash" id="signed-hash">
+              <div><h3>{{서명한 SHA-256|Signed SHA-256}}</h3><code></code></div>
+            </div>
+            <div class="hash" id="local-hash">
+              <div><h3>{{파일의 SHA-256|File SHA-256}}</h3><code></code></div>
+            </div>
+          </div>
+          <div id="message" hidden>
+            <h3>{{서명한 메시지|Signed message}}</h3>
+            <p dir="auto"></p>
+          </div>
+          <details id="facts" hidden>
+            <summary>{{검증한 기록 보기|Inspect verified record}}</summary>
+            <p class="note">{{발신자 주소는 아는 경로로 따로 확인하세요.|Confirm the sender address through a trusted channel.}}</p>
+            <dl></dl>
+            <button class="plain" id="copy-guide" hidden>{{검증 주소와 두 ID 복사|Copy verification link and both IDs}}</button>
+            <p class="note" role="status" id="guide-note"></p>
+          </details>
+        </section>
+      </div>
+      <p class="local"><svg aria-hidden="true"><use href="#lock"/></svg>{{파일과 영수증은 이 기기에서만 읽습니다. 서버로 보내지 않습니다.|Files and receipts are read on this device and never uploaded.}}
+        <a id="offline" download="tomei-verify-{{lang}}.html" href="./index.html">{{오프라인용 HTML 저장|Save offline HTML}}</a>
+      </p>
+    </div>
+    <section class="learn" aria-labelledby="next">
+      <div>
+        <h2 id="next">{{내 파일도 기록하려면|Sign a file of your own}}</h2>
+        <p>{{tomei Wallet에서 보내기를 열고 파일 해시를 선택하세요. 확정 후 거래 내역에서 ‘기록과 증명 저장’을 눌러 영수증을 받습니다.|In tomei Wallet, choose Send (보내기) and File hash (파일 해시). After confirmation, open the transaction and save the receipt (기록과 증명 저장).}}</p>
+        <p>{{받는 사람에게 원본과 영수증을 보내고, 거래 ID와 체인 ID는 별도 경로로 알려 주세요.|Send the file and receipt to the recipient. Share the transaction and chain IDs through a separate channel.}}</p>
+        <p>{{원본은 기기에 남습니다. 해시, 주소, 서명과 시각은 공개됩니다. 민감한 자료는 사용하지 마세요.|The file stays on your device. Its hash, addresses, signature and times become public. Avoid sensitive material.}}</p>
+        <div class="files"><a href="{{base}}">{{지갑 다운로드|Get the wallet}}</a><a href="{{repo}}/tree/main/wallet/examples">{{개발자 예제|Developer example}}</a></div>
+      </div>
+      <div class="guides">
+        <details>
+          <summary>{{영수증과 포함 증명은 어떻게 다른가요?|What does each file prove?}}</summary>
+          <p>{{영수증에는 서명한 내용과 블록 포함 증명이 들어 있습니다. 파일 해시 영수증이 있으면 원본도 대조할 수 있습니다. 포함 증명만 있으면 거래 ID가 서명된 블록에 들어 있는지만 확인합니다.|A receipt includes a signed record and its inclusion proof. A file hash receipt also lets you compare a file. A proof alone only places a transaction ID in a signed block.}}</p>
+        </details>
+        <details>
+          <summary>{{거래 ID와 체인 ID는 어디서 받나요?|Where do I get the two IDs?}}</summary>
+          <p>{{보낸 사람에게 거래 상세의 거래 ID를 별도 경로로 받으세요. 기본값은 공개 실험망의 체인 ID입니다. 다른 체인이라면 운영자가 알려 준 ID로 바꾸세요.|Ask the sender for the transaction ID through a separate channel. The default chain ID is for the public test network. Get a different chain’s ID from its operator.}}</p>
+          <p>{{연습하려면 예시 영수증과 주문서를 저장하세요. ‘검증한 기록 보기’에서 ‘검증 주소와 두 ID 복사’를 누르고 ‘내 영수증 검증’의 거래 ID 칸에 붙여넣으세요.|For practice, save the sample receipt and CSV. Open “Inspect verified record”, copy the verification link and both IDs, then paste the note into the transaction ID field in “Check my receipt”.}}</p>
+        </details>
+        <details>
+          <summary>{{색으로 표시된 무늬는 무엇인가요?|What do the two patterns mean?}}</summary>
+          <p>{{각 무늬는 SHA-256 값의 256비트를 한 칸씩 표시합니다. 파일 대조는 64자리 해시 전체를 사용합니다. 파일 이름이나 크기가 같아도 내용이 달라지면 결과가 달라집니다.|Each square represents one bit of a 256-bit SHA-256 digest. The tool compares all 64 hex digits. The file name and size can stay the same even when the contents change.}}</p>
+        </details>
+        <details>
+          <summary>{{어디까지 믿을 수 있나요?|What are the limits?}}</summary>
+          <p>{{공개 실험망에서는 한 운영자가 블록에 서명합니다. 서명만으로 실명, 정확한 시각, 최신 상태나 영구 보관을 확인할 수 없습니다. 보낸 주소를 별도로 대조하세요.|A single operator signs blocks on the public test network. Check the sender address separately. Verification does not establish real-world identity, exact time, a complete or current history, or permanent storage.}}</p>
+          <p><a href="{{repo}}/blob/main/wallet/PROTOCOL.md">{{검증 규칙|Verification rules (Korean)}}</a></p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <a href="{{repo}}">tomeiChain · GitHub</a>
+      <a href="https://domeido.asuscomm.com/tomei/explorer/">{{블록 탐색기|Explorer}}</a>
+      <a href="{{repo}}/issues">{{의견 보내기|Feedback}}</a>
+    </div>
+  </footer>
+  <script>{{script}}</script>
+</body>
+</html>

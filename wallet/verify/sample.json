@@ -1,0 +1,36 @@
+{
+  "tx": {
+    "namespace": "tomei-wallet-v1.tomei1z8ehd7ff7vcqnyh9qd4689mgsye8p0xseacsuhc0h90yvj3r5xrsv5s9nw",
+    "payload": "[\"tomei-wallet-v1\",\"278eddb535f9f2065a4f010b572e7cef8e3e894bd015dd7add62238408b5a957\",\"fdfd36d56974e9d5fbbb8e7637219279\",1798570456430,\"tomei1z8ehd7ff7vcqnyh9qd4689mgsye8p0xseacsuhc0h90yvj3r5xrsv5s9nw\",\"tomei1z8ehd7ff7vcqnyh9qd4689mgsye8p0xseacsuhc0h90yvj3r5xrsv5s9nw\",\"sha256\",\"54a37f965e28a0c3482f93e01e376de9fe7e1ab020f66b1cdf8845d1bfc0323b\",\"ca74d2c53100ddd8b7eabee8030ea61b956577d34ffd943818168ccd7003f055bfba8054032cd8a7110b80f01125c18335d403d50a786ae9a96871e18c8c1d0d\"]",
+    "signature": "ca74d2c53100ddd8b7eabee8030ea61b956577d34ffd943818168ccd7003f055bfba8054032cd8a7110b80f01125c18335d403d50a786ae9a96871e18c8c1d0d",
+    "tags": [
+      [
+        "tomei-wallet-v1",
+        "faf478d1a2c4f0348e087f982a5525da956ae4200656c07dc952f5899ae9668c"
+      ]
+    ],
+    "id": "58f9bb6a9f7abf6ed579dc1198a874600da189dd9685b5291bd83994c82c6569",
+    "timestamp": 1798570456600
+  },
+  "proof": {
+    "proof_version": 1,
+    "tx_id": "58f9bb6a9f7abf6ed579dc1198a874600da189dd9685b5291bd83994c82c6569",
+    "header": {
+      "index": 1,
+      "merkle_root": "ccc9c883e9a6daa06b5f9a609d4a1f5f814099f29200dbad8a85b733070df30b",
+      "prev_block_hash": "9119bc39359e97f82cd26426b8994f21c8dd19bb89daf75242679b34da095050",
+      "timestamp": 1798570456874
+    },
+    "branch": [],
+    "checkpoint": {
+      "authority_public_key": "9b3e7c1b33d4f8bc8ebddea86f0f2f66b932ec866eade89e14f4e8f8f49578a9",
+      "block_digest": "e300260a8bde9d72e6e8f5f6e04d000a81e2fde62cae1746c7845de5171d9684",
+      "block_hash": "8cce0c1282f01f0b477f10915e07aa1ae96da779800f5c957203d004fed219c5",
+      "chain_id": "278eddb535f9f2065a4f010b572e7cef8e3e894bd015dd7add62238408b5a957",
+      "genesis_hash": "9119bc39359e97f82cd26426b8994f21c8dd19bb89daf75242679b34da095050",
+      "height": 1,
+      "protocol_version": 1,
+      "signature": "a7b3ce5a263a1fc3ceda0d57b30be1cf255855e0f1583b425e785dafc887aa212ebb26e27525bdedef6ad66c6c5c48e617be95d1a486d84ef6b3816f395b9609"
+    }
+  }
+}

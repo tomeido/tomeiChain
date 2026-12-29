@@ -4,6 +4,14 @@ tomeiChain의 서명된 공증 기록을 주고받는 한국어 경량 지갑입
 
 [다운로드와 파일 확인](https://tomeido.github.io/tomeiChain/) · [GitHub 정식판 v1.0.0](https://github.com/tomeido/tomeiChain/releases/tag/wallet-v1.0.0) · [정식판 배포 기준](RELEASE.md) · [데이터 처리 안내](PRIVACY.md) · [기록과 검증 규칙](PROTOCOL.md)
 
+## 받은 파일부터 확인하기
+
+[한국어 검증 페이지](https://tomeido.github.io/tomeiChain/verify/#check) · [English verifier](https://tomeido.github.io/tomeiChain/verify/en/#check) · [주문서 예시](https://tomeido.github.io/tomeiChain/verify/)
+
+받는 사람은 지갑을 설치할 필요가 없습니다. 원본 파일과 `.receipt.json`을 준비하고, 거래 ID와 체인 ID는 영수증과 별도로 확인하세요. 검증 페이지에서 영수증과 두 ID를 대조한 뒤 원본을 고르세요. HTML로 저장해 두면 오프라인에서도 열립니다. `.proof.json`은 거래 ID의 블록 포함 여부만 확인합니다.
+
+보내는 사람은 **보내기 → 파일 해시**에서 서명하고, 확정된 거래의 **기록과 증명 저장**을 누릅니다. 파일과 영수증을 전달하고 두 ID와 검증 페이지 주소를 별도 경로로 알려 주세요. 정식판 1.0.0에서는 거래 상세에서 두 ID를 개별 복사합니다. 웹 검증기에서 파일 영수증을 검증하면 **검증한 기록 보기**에서 검증 주소와 두 ID를 한 번에 복사할 수 있습니다. 이 소스에서 새로 빌드한 지갑은 **받는 사람에게 검증 방법 알려 주기**에서 주소와 두 ID를 함께 복사할 수 있습니다. 받는 사람이 안내문 전체를 거래 ID 칸에 붙여넣으면 두 값이 표시됩니다. 출처와 내용을 확인한 후 검증하세요.
+
 ## 0.1.0에서 업데이트하기
 
 1. 시험판에서 **설정 → 암호화 백업 저장**을 누릅니다. 백업 파일과 비밀번호를 따로 보관하고, **받기**에서 현재 주소를 확인합니다.

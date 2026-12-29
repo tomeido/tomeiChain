@@ -8,6 +8,10 @@
   "engines": { "node": ">=24" },
   "scripts": {
     "build": "tsc --noEmit && node scripts/build.mjs",
+    "build:site": "tsc --noEmit && node scripts/build-site.mjs",
+    "test:site": "node tests/site.mjs",
+    "demo": "node examples/file.ts",
+    "verify": "node examples/verify.ts",
     "test": "node --test tests/*.test.ts",
     "test:browser": "node tests/browser.mjs",
     "desktop": "tauri build",

@@ -241,7 +241,9 @@ details > .field { margin-bottom: 8px; }
 .detail > .facts, .outcome > .facts { margin-top: 18px; }
 .evidence .success { margin: 18px 0 14px; }
 .evidence .hint { margin-top: 12px; }
-.exports { margin-top: 14px; }
+.exports, .file-guide { margin-top: 14px; }
+.file-guide .hint { margin: 0 0 12px; }
+.file-guide button { width: 100%; }
 .exports button { padding: 10px 8px; font-size: .875rem; }
 .pending-record { padding-block: 18px; }
 .pending-record .hint { margin: 10px 0; }

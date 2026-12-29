@@ -65,6 +65,8 @@ jobs:
           node_modules/.bin/playwright install --with-deps chromium --no-shell
           unzip -q artifacts/*-chrome.zip -d dist/installed
           WALLET_EXTENSION="$PWD/dist/installed" npm run test:browser
+          npm run build:site
+          npm run test:site
       - name: Test upgrades from the pinned 0.1.0 packages
         if: runner.os == 'Linux' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/wallet/'))
         run: |

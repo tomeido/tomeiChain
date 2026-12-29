@@ -7,6 +7,7 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { startNode } from './node.ts'
 import { PUBLIC } from '../src/chain.ts'
+import { fileGuide } from '../src/guide.ts'
 
 const node = await startNode()
 const extension = resolve(process.env.WALLET_EXTENSION || 'dist/chrome')
@@ -178,7 +179,20 @@ try {
   const receipt = await download(alice, '기록과 증명 저장')
   const proof = await download(alice, '포함 증명 저장')
   const document = { name: 'private-name.txt', mimeType: 'text/plain', buffer: Buffer.from(randomUUID()) }
-  await send(alice, bobAddress, document)
+  assert.equal(await alice.locator('.file-guide').count(), 0)
+  const fileId = await send(alice, bobAddress, document)
+  await alice.locator('.file-guide summary').click()
+  await alice.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async value => {
+        window.copiedGuide = value
+        delete navigator.clipboard
+      },
+    } })
+  })
+  await click(alice, '검증 주소와 두 ID 복사')
+  assert.equal(await alice.evaluate(() => window.copiedGuide), fileGuide(fileId, node.net.chain))
+  await shot(alice, 'mobile-file-guide')
   await nav(alice, '개요')
   await shot(alice, 'mobile-ledger')
   await nav(bob, '개요')

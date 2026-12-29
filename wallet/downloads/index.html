@@ -9,6 +9,15 @@
   <meta name="theme-color" content="#101523">
   <title>tomei Wallet 다운로드 · 데스크톱과 Chrome 확장</title>
   <meta name="description" content="tomeiChain 공증 기록용 경량 지갑 정식판을 내려받고 설치 파일을 확인하세요. Windows, macOS, Debian, Ubuntu와 Chrome을 지원합니다.">
+  <link rel="canonical" href="https://tomeido.github.io/tomeiChain/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ko_KR">
+  <meta property="og:title" content="tomei Wallet · 파일 해시 서명과 기록 검증">
+  <meta property="og:description" content="서명한 기록을 주고받고, 받은 파일을 영수증과 직접 대조하세요. 설치 없이 체험할 수 있습니다.">
+  <meta property="og:image" content="https://tomeido.github.io/tomeiChain/preview.png">
+  <meta property="og:image:alt" content="tomei Wallet 기록 목록과 서명 확인 화면">
+  <meta property="og:url" content="https://tomeido.github.io/tomeiChain/">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
   <script defer src="check.js"></script>
@@ -26,7 +35,8 @@
   <header>
     <nav class="wrap" aria-label="주요 메뉴">
       <a class="brand" href="./"><img src="mark.svg" alt="" width="34" height="34"><span><b>tomei</b> Wallet</span></a>
-      <a href="#check">파일 확인</a>
+      <a href="verify/#check">영수증 검증</a>
+      <a href="#check" class="source">설치 파일 확인</a>
       <a href="#install">설치 방법</a>
       <a class="source" href="https://github.com/tomeido/tomeiChain/tree/main/wallet">GitHub <svg aria-hidden="true"><use href="#external"/></svg></a>
     </nav>
@@ -40,6 +50,7 @@
         </div>
         <p class="lede">tomeiChain에서 공개 메시지나 파일 해시에 서명하고, 받은 기록이 블록에 포함됐는지 확인하세요.</p>
         <p class="limit">비트코인과 토큰은 지원하지 않습니다.</p>
+        <p class="try"><a href="verify/">설치 없이 예시로 체험하기</a> · <a href="verify/en/" lang="en">English demo</a></p>
         <ul class="packages" aria-label="설치 파일">
           <li><a data-size="1657269" data-sha256="2c6d7c13aeff8af838ba34a9774cafcd57d6aa5b85737c77778b5b706936be6a" href="https://github.com/tomeido/tomeiChain/releases/download/wallet-v1.0.0/tomei-wallet-1.0.0-windows-x64-setup.exe">
             <svg aria-hidden="true"><use href="#windows"/></svg><span><b>Windows</b><small>x64 설치 마법사</small></span>

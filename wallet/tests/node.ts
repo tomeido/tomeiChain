@@ -26,8 +26,13 @@ export async function waitFor<T>(test: () => Promise<T>) {
   throw Error('Timed out waiting for a disposable node')
 }
 
+export function nodeBinary() {
+  const exe = process.platform === 'win32' ? 'tomei-chain.exe' : 'tomei-chain'
+  return resolve(process.env.TOMEI_BIN || '../target/debug/' + exe)
+}
+
 export async function startNode(quorum = false) {
-  const bin = resolve(process.env.TOMEI_BIN || '../target/debug/tomei-chain')
+  const bin = nodeBinary()
   const dir = await mkdtemp(join(tmpdir(), 'wallet-test-'))
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('TOMEI_')))
   const token = randomBytes(24).toString('hex')

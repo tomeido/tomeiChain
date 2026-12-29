@@ -1,8 +1,35 @@
 # tomeiChain
 
-> **[tomei Wallet 다운로드](https://tomeido.github.io/tomeiChain/)** · [정식판 v1.0.0](https://github.com/tomeido/tomeiChain/releases/tag/wallet-v1.0.0) · [설치 및 사용 안내](wallet/README.md) · [시험판에서 업데이트](wallet/README.md#010에서-업데이트하기) · [빌드 출처 확인](wallet/RELEASE.md#다운로드한-설치-파일-검증)
->
-> Windows, macOS, Linux 앱과 [Chrome 확장](wallet/README.md#크롬-확장-프로그램)에서 전체 체인을 내려받지 않고 공증 기록에 서명하고 검증할 수 있습니다. 비트코인과 토큰은 지원하지 않습니다.
+**[설치 없이 체험하기](https://tomeido.github.io/tomeiChain/verify/) · [받은 영수증 검증하기](https://tomeido.github.io/tomeiChain/verify/#check) · [English](README.en.md)**
+
+보낸 사람이 서명한 파일과 내가 받은 파일이 같은지 확인하세요. tomeiChain은 파일의 SHA-256 해시와 서명을 기록하는 오픈소스 데이터 공증 체인입니다. **영수증과 원본을 대조할 때 파일은 기기 밖으로 나가지 않습니다.** 받는 사람은 지갑, 계정, 토큰이나 노드가 필요 없습니다.
+
+[![수량을 120부에서 170부로 바꾼 주문서를 검증하는 예시](wallet/verify/preview-ko.png)](https://tomeido.github.io/tomeiChain/verify/)
+
+[포스터 주문서 예시](https://tomeido.github.io/tomeiChain/verify/)에서 **170부로 바꾸기**를 눌러 보세요. 파일 이름과 크기는 같아도 숫자 하나가 바뀌면 대조 결과가 달라집니다. 서명된 예시 영수증은 임시 체인에서 만들었습니다.
+
+## 받은 파일 확인하기
+
+1. 보낸 사람에게 원본 파일과 `.receipt.json` 영수증을 받습니다. **거래 ID와 체인 ID는 별도의 신뢰할 수 있는 경로로 확인**하세요.
+2. [내 영수증 검증](https://tomeido.github.io/tomeiChain/verify/#check)에서 영수증을 선택하고 거래 ID를 입력하세요. 기본값은 공개 실험망입니다. 다른 네트워크라면 **체인 ID 확인·변경**을 열어 값을 바꾸세요.
+3. **검증하기**를 누른 뒤 받은 파일을 고르세요. **검증한 기록 보기**에서 보낸 주소도 따로 대조하세요. 영수증이 유효해도 선택한 파일이 다를 수 있습니다.
+
+**오프라인용 HTML 저장**으로 검증 페이지를 보관해 두면 인터넷 연결 없이 다시 확인할 수 있습니다. `.proof.json`만으로는 거래 ID의 블록 포함 여부까지만 확인합니다. 파일 대조에는 파일 해시 영수증이 필요합니다.
+
+[파일 검증 의견 남기기](https://github.com/tomeido/tomeiChain/issues/new?template=file-check.md) · 공개 이슈에는 실제 파일, 영수증이나 ID를 올리지 마세요. 예시 주문서로 재현한 내용을 알려 주세요.
+
+## 파일 보내기
+
+[tomei Wallet 다운로드](https://tomeido.github.io/tomeiChain/) · [정식판 v1.0.0](https://github.com/tomeido/tomeiChain/releases/tag/wallet-v1.0.0) · [설치와 사용법](wallet/README.md) · [시험판에서 업데이트](wallet/README.md#010에서-업데이트하기) · [빌드 출처 확인](wallet/RELEASE.md#다운로드한-설치-파일-검증)
+
+지갑에서 **보내기 → 파일 해시**를 선택합니다. 기록이 확정되면 거래 내역에서 **기록과 증명 저장**을 눌러 영수증을 받으세요. 파일 원문은 전송하지 않지만 해시, 주소, 서명과 시각은 공개됩니다. 민감한 정보, 지갑 백업, 개인키를 공유하지 마세요.
+
+- [개발자 예제](wallet/examples/README.md)에서 임시 로컬 노드로 파일 해시 서명, 기록 확정, 영수증 저장과 오프라인 검증을 실행할 수 있습니다.
+- [블록 탐색기](https://domeido.asuscomm.com/tomei/explorer/)에서 공개 기록을 조회하거나 [읽기 전용 노드](#공개-네트워크에-참여하기)를 운영할 수 있습니다.
+
+공개 실험망의 블록 서명자는 한 명입니다. 검증으로 보낸 사람의 실명, 정확한 시각이나 영구 보존을 보장할 수 없습니다. 비트코인과 토큰은 지원하지 않습니다.
+
+## 노드 작동 방식
 
 Rust와 내장 DB `sled`로 실행하는 경량 데이터 공증 체인입니다. 누구나 **독립적인 검증·보관 노드(follower)** 를 운영하고, 다른 노드에 검증 가능한 블록을 제공할 수 있습니다. HeartCritiqueEAS의 서명 번들과 mantis-cad의 블록 앵커를 저장합니다.
 
@@ -42,7 +69,7 @@ docker compose logs --tail=60 -f node
 
 공개키는 **신뢰하는 배포본 또는 운영자에게 별도 경로로 확인한 값**을 사용해야 합니다. 아무 피어의 `/network/info`에서 받은 키를 자동으로 믿으면, 그 피어가 만든 다른 체인에 연결될 수 있습니다. 체인 ID는 authority 공개키와 제네시스로부터 결정되는 값이며 이름처럼 임의로 정하는 문자열이 아닙니다.
 
-이 공개 서비스는 실험용 네트워크입니다. 기존 앱 호환을 위해 현재 공개 authority 쓰기 요청은 인증을 요구하지 않습니다. 민감한 정보는 제출하지 마세요. 운영자가 권한을 분산한 합의 네트워크나 보존을 보증하는 메인넷으로 취급하면 안 됩니다.
+이 공개 서비스는 실험용 네트워크입니다. 쓰기 허용 여부와 인증 요구 사항은 운영자의 설정에 따라 달라집니다. 민감한 정보는 제출하지 마세요. 운영자가 권한을 분산한 합의 네트워크나 보존을 보증하는 메인넷으로 취급하면 안 됩니다.
 
 ### 동기화 확인
 
