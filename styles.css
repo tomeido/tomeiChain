@@ -72,7 +72,8 @@ nav a, footer a { color: var(--soft); padding: .65rem 0; }
 .heading a, figcaption { font-size: .875rem; }
 .lede { margin: 1.125rem 0 .375rem; }
 .limit { font-size: .9375rem; color: var(--muted); }
-.packages { margin-top: 1.75rem; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.try { margin-top: .625rem; font-size: .9375rem; }
+.packages { margin-top: 1.125rem; padding: 0; list-style: none; border-top: 1px solid var(--line); }
 .packages li, details { border-bottom: 1px solid var(--line); }
 .packages a {
   display: flex;
