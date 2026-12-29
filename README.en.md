@@ -18,9 +18,9 @@ Change one digit in the sample poster order. The name and size stay the same. Th
 
 ## I want to sign a file
 
-[tomei Wallet](https://tomeido.github.io/tomeiChain/) is available for Windows, macOS, Debian/Ubuntu and Chrome. The wallet UI is in Korean. Create your wallet and save an encrypted backup before signing. Choose **보내기** (Send) and **파일 해시** (File hash). Check the recipient address, sign, and wait for confirmation. Open the transaction and choose **기록과 증명 저장** (Save record and proof).
+[tomei Wallet](https://tomeido.github.io/tomeiChain/) is available for Windows, macOS, Debian/Ubuntu and Chrome. The wallet UI is in Korean. Create your wallet and save an encrypted backup before signing. Choose **보내기** (Send). If the recipient has no wallet, select **내 주소 사용** (Use my address). Choose **파일 해시** (File hash). Check the recipient address, sign, and wait for confirmation. Open the transaction and choose **기록과 증명 저장** (Save record and proof).
 
-Send the original and the receipt to the recipient. Share the two IDs through a separate channel. Only the digest is recorded for a file, but addresses, signatures and times are public too. Avoid sensitive material. Public writes depend on operator policy.
+Send the original and the receipt with a [ready-to-copy note and QR guide](docs/share-files.md#english). Share the two IDs through a separate channel. Only the digest is recorded for a file, but addresses, signatures and times are public too. Avoid sensitive material. Public writes depend on operator policy.
 
 ## For developers
 
